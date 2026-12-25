@@ -1,7 +1,8 @@
 import { http, HttpResponse } from "msw/http"
-import { endpoint, ValidationError, type Schema } from "tagfetch"
+import { endpoint, type, ValidationError, type Schema } from "tagfetch"
 import { expect } from "vitest"
 import { z } from "zod"
+import { todos } from "./fixtures/todos.js"
 import { baseURL } from "./handlers.js"
 import { test } from "./test.js"
 
@@ -29,6 +30,17 @@ test("a wrong response throws and names the endpoint and field", async ({ client
   expect(error).toBeInstanceOf(ValidationError)
   expect(error).toMatchObject({ stage: "response", issues: [{ path: ["id"] }] })
   expect((error as ValidationError).message).toMatch(/GET \/todos\/:id.*id: /)
+})
+
+test("without a response schema, the parsed JSON comes back", async ({ client }) => {
+  const plain = endpoint("GET", "/todos")
+  await expect(client.fetch(plain)).resolves.toEqual(todos)
+})
+
+test("type<T>() doesn't check the response", async ({ client, server }) => {
+  server.use(http.get(`${baseURL}/todos/1`, () => HttpResponse.json({ wrong: true })))
+  const typed = endpoint("GET", "/todos/:id", { response: type<z.infer<typeof Todo>>() })
+  await expect(client.fetch(typed, { path: { id: 1 } })).resolves.toEqual({ wrong: true })
 })
 
 test("broken JSON throws ValidationError", async ({ client, server }) => {
