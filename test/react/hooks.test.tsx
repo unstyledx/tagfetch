@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { http, HttpResponse } from "msw/http"
 import { StrictMode, version, type ReactNode } from "react"
-import { endpoint, HttpError, type Client } from "tagfetch"
+import { createClient, endpoint, HttpError, type Client } from "tagfetch"
 import { TagfetchProvider, useMutation, useQuery } from "tagfetch/react"
 import { afterEach, describe, expect, vi } from "vitest"
 import { addTodo, getTodo, listTodos, updateTodo } from "../endpoints.js"
@@ -138,6 +138,19 @@ describe("useQuery", () => {
     await shows("Buy milk Buy milk ")
     act(() => client.setData(getTodo, { path: { id: 1 } }, (todo) => ({ ...todo, title: "Tea" })))
     expect(text()).toBe("Tea Tea ")
+  })
+
+  test("follows the provider when it gets another client", async ({ client }) => {
+    const other = createClient({ baseURL, transport: async () => Response.json([{ id: 9, title: "Other" }]) })
+    const inside = (current: Client) => (
+      <TagfetchProvider client={current}>
+        <List />
+      </TagfetchProvider>
+    )
+    const view = render(inside(client))
+    await shows("Buy milk,Call mom ")
+    view.rerender(inside(other))
+    await shows("Other ")
   })
 
   test("without a provider it says what is missing", () => {

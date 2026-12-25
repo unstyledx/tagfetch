@@ -53,6 +53,12 @@ test("the caller gets what the schema returns, and the server gets it too", asyn
   expect(sent).toEqual(["GET /todos?page=1"])
 })
 
+test("a query without required values can be left out", async ({ client, sent }) => {
+  const list = endpoint("GET", "/todos", { query: z.object({ page: z.number().optional() }) })
+  await client.fetch(list)
+  expect(sent).toEqual(["GET /todos"])
+})
+
 test("works with any library that follows Standard Schema, also when it checks later", async ({ client, sent }) => {
   const never: Schema<string> = {
     "~standard": {

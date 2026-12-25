@@ -10,7 +10,10 @@ export const oneRefreshForAllTabs = authRefresh({
       const token = getToken()
       if (token !== oldToken) return token // another tab was faster
 
-      const response = await fetch("https://api.example.com/auth/refresh", { method: "POST" })
+      const response = await fetch("https://api.example.com/auth/refresh", {
+        method: "POST",
+        credentials: "include",
+      })
       if (response.status === 401) return null
       if (!response.ok) throw new Error("The token refresh failed")
       const { accessToken } = await response.json()

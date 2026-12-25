@@ -17,7 +17,6 @@ const react18 = [
 
 export default defineConfig({
   test: {
-    passWithNoTests: true,
     projects: [
       {
         resolve: { alias: source },

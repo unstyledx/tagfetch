@@ -33,7 +33,9 @@ export function authRefresh(options: AuthRefreshOptions): Plugin {
       const token = await Promise.race([refresh(), stuck])
       if (!token) {
         deadToken = oldToken
-        onExpired?.()
+        const current = await getToken()
+        const newLogin = current && current !== oldToken
+        if (!newLogin) onExpired?.()
       }
       failure = undefined
       return token

@@ -1,7 +1,7 @@
 import { abortable, after } from "./async.js"
 import { assertPlainURL, type Endpoint } from "./endpoint.js"
 import type { RequestInput, Send } from "./request.js"
-import { buildURL, joinURL } from "./url.js"
+import { buildURL, comparable, joinURL } from "./url.js"
 
 export interface CacheOptions {
   baseURL: string
@@ -51,13 +51,16 @@ export function createCache(send: Send, options: CacheOptions) {
 
   function locate(endpoint: Endpoint, input: RequestInput): { key: string; url: string } {
     const extra = endpoint.options.key?.(input)
+    let url = ""
+    let key: string
     try {
-      const url = buildURL(options.baseURL, endpoint, input.path, input.query)
-      return { key: extra === undefined ? url.href : `${url.href} ${extra}`, url: url.origin + url.pathname }
-    } catch (error) {
-      // Loading this entry fails with the same error.
-      return { key: String(error), url: "" }
+      url = comparable(buildURL(options.baseURL, endpoint, input.path))
+      key = buildURL(options.baseURL, endpoint, input.path, input.query).href
+    } catch {
+      // A schema can still turn these values into usable ones, such as a Date into text.
+      key = `${endpoint.url} ${JSON.stringify(input)}`
     }
+    return { key: extra === undefined ? key : `${key} ${extra}`, url }
   }
 
   function open(endpoint: Endpoint, input: RequestInput): Entry {
@@ -148,7 +151,6 @@ export function createCache(send: Send, options: CacheOptions) {
       return entry.state.data
     }
     const running = entry.load ?? load(entry)
-    makeRoom()
     running.waiting++
     try {
       return await abortable(running.promise, signal)
@@ -180,6 +182,7 @@ export function createCache(send: Send, options: CacheOptions) {
     entry.dropTimer = after(entry.endpoint.options.keepFor ?? options.keepFor, () => drop(entry))
     // Otherwise a finished Node script keeps running until the timer ends.
     ;(entry.dropTimer as { unref?: () => void } | undefined)?.unref?.()
+    makeRoom()
   }
 
   function stopIfUnused(entry: Entry): void {
@@ -220,8 +223,10 @@ export function createCache(send: Send, options: CacheOptions) {
     optimistic?: Optimistic,
   ): Promise<unknown> {
     const changed: { entry: Entry; update: Update }[] = []
+    let settled = false
 
     function settle(succeeded: boolean): void {
+      settled = true
       for (const { entry, update } of changed) {
         const position = entry.changes.indexOf(update)
         if (position < 0) continue
@@ -247,7 +252,7 @@ export function createCache(send: Send, options: CacheOptions) {
         {
           setData(target, targetInput, update) {
             const entry = entries.get(locate(target, targetInput).key)
-            if (!entry?.hasData) return
+            if (settled || !entry?.hasData) return
             const data = update(entry.state.data)
             entry.changes.push(update)
             changed.push({ entry, update })
@@ -273,9 +278,9 @@ export function createCache(send: Send, options: CacheOptions) {
   function invalidateWhere(matches: (entry: Entry) => boolean): void {
     for (const entry of [...entries.values()].filter(matches)) {
       entry.stale = true
-      ignoreLoad(entry)
+      const wasLoading = ignoreLoad(entry)
       reload(entry)
-      dropIfUnused(entry)
+      if (wasLoading) dropIfUnused(entry)
     }
   }
 
@@ -295,8 +300,8 @@ export function createCache(send: Send, options: CacheOptions) {
     invalidate(target: { tag: string } | { url: string }): void {
       if ("tag" in target) return invalidateWhere((entry) => entry.tags.includes(target.tag))
       assertPlainURL(target.url)
-      const { origin, pathname } = joinURL(options.baseURL, target.url)
-      invalidateWhere((entry) => entry.url === origin + pathname)
+      const url = comparable(joinURL(options.baseURL, target.url))
+      invalidateWhere((entry) => entry.url === url)
     },
 
     clear(): void {
@@ -319,7 +324,8 @@ export function createCache(send: Send, options: CacheOptions) {
       const entry = open(endpoint, input)
       clearTimeout(entry.dropTimer)
       entry.listeners.add(listener)
-      if (!isFresh(entry) && !entry.load && !entry.changes.length) load(entry)
+      if (!isFresh(entry)) entry.stale = true
+      reload(entry)
       makeRoom()
       return () => {
         entry.listeners.delete(listener)

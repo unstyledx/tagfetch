@@ -16,7 +16,7 @@ function setup(options: { token?: string | null } & Partial<AuthRefreshOptions> 
   const onExpired = vi.fn()
   const client = createClient({
     baseURL,
-    allowedOrigins: ["https://files.test"],
+    allowedOrigins: ["https://files.test", "https://api.test:8443"],
     plugins: [authRefresh({ getToken: () => session.token, refresh, onExpired, ...options })],
   })
   return { client, session, refresh, onExpired }
@@ -107,6 +107,31 @@ describe("a refresh can't loop", () => {
     session.token = "second-session"
     refresh.mockResolvedValue(good)
     await expect(client.fetch(listTodos)).resolves.toEqual(todos)
+  })
+})
+
+describe("the user changes during a refresh", () => {
+  test("a new login isn't ended by the old session", async () => {
+    let end = (_token: null) => {}
+    const refresh = vi.fn(() => new Promise<null>((resolve) => (end = resolve)))
+    const { client, session, onExpired } = setup({ refresh })
+    const oldCall = client.fetch(listTodos).catch((error) => error)
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalled())
+    session.token = good
+    end(null)
+    await expect(oldCall).resolves.toMatchObject({ status: 401 })
+    expect(onExpired).not.toHaveBeenCalled()
+  })
+
+  test("a refresh that removes the old token itself still ends the session", async () => {
+    const { client, session, onExpired } = setup({
+      refresh: async () => {
+        session.token = null
+        return null
+      },
+    })
+    await expect(client.fetch(listTodos)).rejects.toMatchObject({ status: 401 })
+    expect(onExpired).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -245,16 +270,16 @@ describe("custom headers and signs", () => {
 })
 
 describe("the token stays private", () => {
-  test("it isn't sent to another allowed origin", async ({ server }) => {
+  test.for(["https://files.test/a", "https://api.test:8443/a"] as const)("it isn't sent to %s", async (url, { server }) => {
     let headers: Headers | undefined
     server.use(
-      http.get("https://files.test/a", ({ request }) => {
+      http.get(url, ({ request }) => {
         headers = request.headers
         return new HttpResponse(null, { status: 401 })
       }),
     )
     const { client, refresh } = setup({ token: good })
-    await expect(client.fetch(endpoint("GET", "https://files.test/a"))).rejects.toMatchObject({ status: 401 })
+    await expect(client.fetch(endpoint("GET", url))).rejects.toMatchObject({ status: 401 })
     expect([...headers!.values()].join()).not.toContain(good)
     expect(refresh).not.toHaveBeenCalled()
   })

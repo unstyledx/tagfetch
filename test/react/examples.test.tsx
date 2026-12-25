@@ -69,6 +69,17 @@ describe("the example app", () => {
     expect(session.accessToken).toBeNull()
   })
 
+  test("stays logged out when the refresh ends after the logout", async ({ server }) => {
+    server.use(
+      http.post(`${api}/auth/refresh`, () => {
+        logOut()
+        return HttpResponse.json({ accessToken: "new" })
+      }),
+    )
+    await expect(titleOf(1)).rejects.toMatchObject({ status: 401 })
+    expect(session.accessToken).toBeNull()
+  })
+
   test("stays logged in when the refresh fails for another reason", async ({ server }) => {
     server.use(http.post(`${api}/auth/refresh`, () => new HttpResponse(null, { status: 503 })))
     render(<App />)

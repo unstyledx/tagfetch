@@ -27,6 +27,7 @@ export const test = base.extend<Fixtures>({
       server.listen({ onUnhandledFrame: "error" })
       await use(server)
       server.close()
+      vi.unstubAllGlobals()
       expect(unhandled, "requests without a handler").toEqual([])
     },
     { auto: true },

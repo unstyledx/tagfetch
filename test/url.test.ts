@@ -130,7 +130,9 @@ describe("setup mistakes fail at once", () => {
 
   test("in the base URL", () => {
     expect(() => createClient({ baseURL: "/api" })).toThrow() // Node has no page to be relative to
-    expect(() => createClient({ baseURL: "https://api.test/?a=1" })).toThrow("baseURL")
+    for (const end of ["?a=1", "?", "#"]) {
+      expect(() => createClient({ baseURL: `https://api.test/${end}` })).toThrow("baseURL")
+    }
     expect(() => createClient({ baseURL: "file:///etc" })).toThrow("baseURL")
   })
 })

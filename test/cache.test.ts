@@ -1,6 +1,7 @@
 import { http, HttpResponse } from "msw/http"
 import { createClient, endpoint, type } from "tagfetch"
 import { describe, expect, vi } from "vitest"
+import { z } from "zod"
 import { addTodo, getTodo, listTodos, updateTodo } from "./endpoints.js"
 import { todos } from "./fixtures/todos.js"
 import { baseURL } from "./handlers.js"
@@ -27,6 +28,18 @@ describe("sharing", () => {
     await client.fetch(search, { query: { b: 2, a: 1 } })
     await client.fetch(search, { query: { a: 2, b: 1 } })
     expect(sent).toEqual(["GET /search?a=1&b=2", "GET /search?a=2&b=1"])
+  })
+
+  test("values that only a schema can turn into text are still told apart", async ({ client, server, sent }) => {
+    server.use(http.get(`${baseURL}/report`, ({ request }) => HttpResponse.json(request.url)))
+    const day = z.date().transform((date) => date.toISOString().slice(0, 10))
+    const report = endpoint("GET", "/report", { query: z.object({ from: day }) })
+    await client.fetch(report, { query: { from: new Date("2026-01-01") } })
+    await client.fetch(report, { query: { from: new Date("2026-02-02") } })
+    expect(sent).toEqual(["GET /report?from=2026-01-01", "GET /report?from=2026-02-02"])
+    client.invalidate({ url: "/report" })
+    await client.fetch(report, { query: { from: new Date("2026-02-02") } })
+    expect(sent).toHaveLength(3)
   })
 
   test("`key` separates data that has the same URL", async ({ server, sent }) => {
@@ -161,6 +174,14 @@ describe("invalidating", () => {
     expect(sent).toEqual(["GET /todos?page=1", "GET /todos?page=2"])
   })
 
+  test("by URL works with characters that path values encode", async ({ client, server, sent }) => {
+    server.use(anyItem)
+    await client.fetch(item, { path: { id: "a@b.test" } })
+    client.invalidate({ url: "/items/a@b.test" })
+    await client.fetch(item, { path: { id: "a@b.test" } })
+    expect(sent).toHaveLength(2)
+  })
+
   test("a URL with a query is a mistake, not a silent miss", ({ client }) => {
     expect(() => client.invalidate({ url: "/todos?page=1" })).toThrow('must not contain "?"')
   })
@@ -212,6 +233,18 @@ describe("requests that nobody needs", () => {
     await list.answer(0, ["data"])
     await expect(result).resolves.toEqual(["data"])
     expect(list.count).toBe(1)
+  })
+
+  test("cancelling a call doesn't stop a request that a screen needs", async ({ client, server }) => {
+    const list = holdBack(server, "/todos")
+    const screen = watch(client, listTodos)
+    const controller = new AbortController()
+    const call = client.fetch(listTodos, {}, { signal: controller.signal })
+    await list.arrived(1)
+    controller.abort()
+    await expect(call).rejects.toMatchObject({ name: "AbortError" })
+    await list.answer(0, ["data"])
+    expect(screen.state.data).toEqual(["data"])
   })
 
   test("cancelling one call leaves the others alone", async ({ client, server }) => {
@@ -305,6 +338,22 @@ describe("dropping", () => {
     expect(client.getData(listTodos)).toBeUndefined()
   })
 
+  test("a screen that opens on cached data keeps it", async ({ client, clock }) => {
+    await client.fetch(listTodos)
+    await clock.tick(20_000)
+    const screen = watch(client, listTodos)
+    await clock.tick(300_000)
+    expect(screen.state.data).toEqual(todos)
+  })
+
+  test("invalidating unused data doesn't keep it longer", async ({ client, clock }) => {
+    await client.fetch(listTodos)
+    await clock.tick(200_000)
+    client.invalidate({ tag: "todos" })
+    await clock.tick(100_000)
+    expect(client.getData(listTodos)).toBeUndefined()
+  })
+
   test("keepFor: 0 drops data as soon as nobody uses it, and Infinity keeps it", async ({ client, server, clock }) => {
     server.use(anyItem)
     const once = endpoint("GET", "/items/:id", { keepFor: 0 })
@@ -332,6 +381,18 @@ describe("maxEntries", () => {
     client.getData(item, { path: { id: 1 } }) // now 2 is the oldest
     await load(client, 4)
     expect(cached(client, 1, 2, 3, 4)).toEqual([1, 3, 4])
+  })
+
+  test("also counts data that screens loaded, and data that was loaded together", async ({ server }) => {
+    server.use(anyItem)
+    const client = createClient({ baseURL, maxEntries: 2 })
+    await Promise.all([1, 2, 3, 4].map((id) => client.fetch(item, { path: { id } })))
+    expect(cached(client, 1, 2, 3, 4)).toHaveLength(2)
+
+    const screens = [5, 6].map((id) => watch(client, item, { path: { id } }))
+    await screens[0]!.shows("5")
+    await screens[1]!.shows("6")
+    expect(cached(client, 1, 2, 3, 4, 5, 6)).toEqual([5, 6])
   })
 
   test("is 500 unless you change it", async ({ server }) => {

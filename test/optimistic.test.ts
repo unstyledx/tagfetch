@@ -136,6 +136,71 @@ describe("optimistic", () => {
     expect(screen.state.data).toBe("real")
   })
 
+  test("an answer that was ignored during the save is asked for again", async ({ client, server, clock }) => {
+    const quietSave = endpoint("PATCH", "/todos/:id")
+    await client.fetch(getTodo, first)
+    await clock.tick(30_000)
+    const todo = holdBack(server, "/todos/1")
+    const patch = holdBack(server, "/todos/1", "patch")
+    const screen = watch(client, getTodo, first)
+    await todo.arrived(1)
+    const saving = client.fetch(quietSave, first, {
+      optimistic: (cache) => cache.setData(getTodo, first, (old) => ({ ...old, done: true })),
+    })
+    await todo.answer(0, "ignored")
+    await patch.answer(0, null)
+    await saving
+    expect(screen.state.data).toEqual({ ...milk, done: true })
+    await todo.answer(1, "real")
+    expect(screen.state.data).toBe("real")
+  })
+
+  test("a screen that opens on old data during the save loads it afterwards", async ({ client, server, clock }) => {
+    const quietSave = endpoint("PATCH", "/todos/:id")
+    await client.fetch(getTodo, first)
+    await clock.tick(30_000)
+    const patch = holdBack(server, "/todos/1", "patch")
+    const saving = client.fetch(quietSave, first, {
+      optimistic: (cache) => cache.setData(getTodo, first, (old) => ({ ...old, done: true })),
+    })
+    const screen = watch(client, getTodo, first)
+    server.use(http.get(`${baseURL}/todos/1`, () => HttpResponse.json("real")))
+    await patch.answer(0, null)
+    await saving
+    await screen.shows("real")
+  })
+
+  test("a change that comes after the save is ignored", async ({ client }) => {
+    const screen = await loadedScreen(client)
+    let late = () => {}
+    await client.fetch(updateTodo, { ...first, body: { done: true } }, {
+      optimistic: (cache) => {
+        late = () => cache.setData(getTodo, first, (todo) => ({ ...todo, title: "late" }))
+      },
+    })
+    late()
+    expect(screen.state.data).toMatchObject({ title: "Buy milk" })
+  })
+
+  test("a change that no longer fits after another one is undone is skipped", async ({ client, server }) => {
+    const screen = watch(client, listTodos)
+    await screen.shows(todos)
+    holdBack(server, "/todos")
+    const patch = holdBack(server, "/todos/1", "patch")
+    const change = (update: (all: Todo[]) => Todo[]) =>
+      client
+        .fetch(updateTodo, { ...first, body: {} }, { optimistic: (cache) => cache.setData(listTodos, {}, update) })
+        .catch(() => {})
+    const adding = change((all) => [...all, { id: 3, title: "Read", done: false }])
+    await patch.arrived(1)
+    change((all) => all.map((todo) => ({ ...todo, done: all[2]!.done })))
+    await patch.arrived(2)
+    await patch.answer(0, null, 500)
+    await adding
+    expect(screen.state.data).toEqual(todos)
+    await patch.answer(1, null)
+  })
+
   test("undoing one of two saves keeps the other", async ({ client, server }) => {
     for (const failing of [0, 1]) {
       client.clear()

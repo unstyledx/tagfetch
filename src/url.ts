@@ -5,7 +5,7 @@ type Values = Readonly<Record<string, unknown>>
 
 export function parseBaseURL(baseURL: string): string {
   const url = new URL(baseURL, globalThis.location?.href)
-  if (!/^https?:$/.test(url.protocol) || url.search || url.hash) {
+  if (!/^https?:[^?#]*$/.test(url.href)) {
     throw new Error(`baseURL "${baseURL}" must be an http(s) URL without "?" or "#".`)
   }
   return url.href.replace(/\/+$/, "")
@@ -14,6 +14,11 @@ export function parseBaseURL(baseURL: string): string {
 // Joined as text, so a URL that starts with "//" stays on the base host.
 export function joinURL(baseURL: string, url: string): URL {
   return new URL(url.startsWith("/") ? baseURL + url : url)
+}
+
+// Path values are encoded more strictly than the URLs that people write, such as "/users/a@b.test".
+export function comparable(url: URL): string {
+  return url.origin + url.pathname.replace(/[^\w/%.~!*'()-]/g, encodeURIComponent)
 }
 
 export function buildURL(baseURL: string, endpoint: Endpoint, path: Values = {}, query: Values = {}): URL {

@@ -62,6 +62,18 @@ describe("errors", () => {
     })
   })
 
+  test("a JSON type with a prefix is parsed too", async ({ client, server }) => {
+    server.use(
+      http.get(`${baseURL}/todos`, () =>
+        new HttpResponse('{"title":"Nope"}', {
+          status: 400,
+          headers: { "Content-Type": "application/problem+json" },
+        }),
+      ),
+    )
+    await expect(client.fetch(listTodos)).rejects.toMatchObject({ status: 400, body: { title: "Nope" } })
+  })
+
   test("an error page that claims to be JSON still gives an HttpError", async ({ client, server }) => {
     server.use(
       http.get(`${baseURL}/todos`, () =>
@@ -114,6 +126,14 @@ describe("errors", () => {
     const controller = new AbortController()
     const result = client.fetch(listTodos, {}, { signal: controller.signal })
     controller.abort()
+    await expect(result).rejects.toMatchObject({ name: "AbortError" })
+  })
+
+  test("a save you cancel throws AbortError", async ({ client, server }) => {
+    server.use(http.post(`${baseURL}/todos`, () => delay("infinite")))
+    const controller = new AbortController()
+    const result = client.fetch(addTodo, { body: { title: "x" } }, { signal: controller.signal })
+    setTimeout(() => controller.abort())
     await expect(result).rejects.toMatchObject({ name: "AbortError" })
   })
 

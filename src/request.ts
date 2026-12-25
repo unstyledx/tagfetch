@@ -82,7 +82,7 @@ export function createSend(options: RequestOptions): Send {
   return async function send(endpoint, input, signal) {
     const name = nameOf(endpoint)
     const { options: shapes } = endpoint
-    const query = await check(shapes.query, input.query, "request", `The query of ${name}`)
+    const query = await check(shapes.query, input.query ?? {}, "request", `The query of ${name}`)
     const body = await check(shapes.body, input.body, "request", `The body of ${name}`)
     const url = buildURL(baseURL, endpoint, input.path, query as RequestInput["query"])
 
