@@ -30,20 +30,29 @@ type OutputOf<Response> = Response extends AnySchema ? SchemaOutput<Response> : 
 type Tags<Input> = readonly string[] | ((input: Input) => readonly string[])
 
 interface SharedOptions<Query, Response> {
+  /** Schema of the query values, or `type<T>()`. */
   query?: Query
+  /** Schema of the response, or `type<T>()`. Default: unknown. */
   response?: Response
+  /** Milliseconds before one try fails with TimeoutError. Default: the client's `timeout`. */
   timeout?: number
 }
 
 interface ReadOptions<Input, Query, Response> extends SharedOptions<Query, Response> {
+  /** Labels that `invalidates` and `client.invalidate({ tag })` refer to. */
   tags?: Tags<Input>
+  /** Extra text for the cache key, for anything the URL does not show. */
   key?: (input: Input) => string
+  /** Milliseconds that cached data is used without a new request. Default: the client's `freshFor`. */
   freshFor?: number
+  /** Milliseconds that unused data stays in the cache. Default: the client's `keepFor`. */
   keepFor?: number
 }
 
 interface WriteOptions<Input, Query, Body, Response> extends SharedOptions<Query, Response> {
+  /** Schema of the body, or `type<T>()`. Sent as JSON, except FormData. */
   body?: Body
+  /** Tags whose data loads again after a success. */
   invalidates?: Tags<Input>
 }
 

@@ -4,16 +4,25 @@ import { createSend, type RequestInput, type RequestOptions } from "./request.js
 import { parseBaseURL } from "./url.js"
 
 export interface ClientOptions extends RequestOptions {
+  /** Milliseconds that cached data is used without a new request. Default: 30 seconds. */
   freshFor?: number
+  /** Milliseconds that unused data stays in the cache. Default: 5 minutes. */
   keepFor?: number
+  /** Cached responses to keep. Those in use are never dropped. Default: 500. */
   maxEntries?: number
 }
 
 export type OptimisticUpdate<Input> = (cache: Pick<Client, "setData">, input: Input) => void
 
 export type FetchOptions<M extends Method = Method, Input = any> = {
+  /** Cancels the call, which then throws AbortError. */
   signal?: AbortSignal
-} & (M extends "GET" ? { optimistic?: never } : { optimistic?: OptimisticUpdate<Input> })
+} & (M extends "GET"
+  ? { optimistic?: never }
+  : {
+      /** Changes cached data before the server answers. Undone if the save fails. */
+      optimistic?: OptimisticUpdate<Input>
+    })
 
 export interface Client {
   fetch<M extends Method, Input, Output>(

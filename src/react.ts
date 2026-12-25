@@ -52,7 +52,10 @@ export interface MutationResult<Input, Output> {
 
 export function useMutation<M extends WriteMethod, Input, Output>(
   endpoint: Endpoint<M, Input, Output>,
-  options: { optimistic?: OptimisticUpdate<Input> } = {},
+  options: {
+    /** Changes cached data before the server answers. Undone if the save fails. */
+    optimistic?: OptimisticUpdate<Input>
+  } = {},
 ): MutationResult<Input, Output> {
   const client = useClient()
   const lastCall = useRef(0)

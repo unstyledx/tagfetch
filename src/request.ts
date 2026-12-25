@@ -21,10 +21,15 @@ export interface Plugin {
 }
 
 export interface RequestOptions {
+  /** Address of the API, such as "https://api.example.com/v1". */
   baseURL: string
+  /** Wrap every request, in this order. Default: none. */
   plugins?: readonly Plugin[]
+  /** Sends the request and returns a Response for every status. Default: fetch. */
   transport?: (request: TagfetchRequest) => Promise<Response>
+  /** Other origins that endpoints may call. Default: none. */
   allowedOrigins?: readonly string[]
+  /** Milliseconds before one try fails with TimeoutError. Default: 30 seconds. */
   timeout?: number
 }
 

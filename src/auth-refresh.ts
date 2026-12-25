@@ -5,11 +5,15 @@ import { httpError, type Plugin, type TagfetchRequest } from "./request.js"
 type Token = string | null | undefined
 
 export interface AuthRefreshOptions {
+  /** Returns the current token, or null when nobody is logged in. */
   getToken: () => Token | Promise<Token>
-  // Use plain fetch in here: a call through the same client would wait for itself.
+  /** Saves and returns a new token, or null when the session is over. Use plain fetch, not this client. */
   refresh: () => Token | Promise<Token>
+  /** Runs once when the session is over. */
   onExpired?: () => void
+  /** Headers that carry the token. Default: `Authorization: Bearer <token>`. */
   headers?: (token: string) => Record<string, string>
+  /** Says whether a response means that the token is old. Default: status 401. */
   shouldRefresh?: (response: Response) => boolean | Promise<boolean>
 }
 

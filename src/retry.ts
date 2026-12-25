@@ -4,7 +4,9 @@ import { NetworkError } from "./errors.js"
 import type { Plugin } from "./request.js"
 
 export interface RetryOptions {
+  /** Tries after the first one. Default: 2. */
   times?: number
+  /** Methods that are safe to send twice. Default: `["GET"]`. */
   methods?: readonly Method[]
 }
 
