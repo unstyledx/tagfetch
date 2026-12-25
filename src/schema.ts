@@ -1,10 +1,6 @@
 import { ValidationError, type Issue } from "./errors.js"
 
-/**
- * The part of Standard Schema (https://standardschema.dev) that tagfetch uses.
- * Zod, Valibot and ArkType schemas all have this shape. It is copied here, as
- * the specification allows, so that tagfetch needs no dependency.
- */
+// Copied from the Standard Schema specification, which allows it, to avoid a dependency.
 export interface Schema<Input = unknown, Output = Input> {
   readonly "~standard": {
     readonly version: 1
@@ -26,7 +22,6 @@ interface SchemaIssue {
 export type SchemaInput<S> = S extends Schema<infer Input, any> ? Input : never
 export type SchemaOutput<S> = S extends Schema<any, infer Output> ? Output : never
 
-/** Describes a shape to TypeScript only. Nothing is checked when the app runs. */
 export function type<T>(): Schema<T> {
   return {
     "~standard": {
@@ -37,7 +32,6 @@ export function type<T>(): Schema<T> {
   }
 }
 
-/** Returns the checked value, or throws a ValidationError that names the endpoint and field. */
 export async function check(
   schema: Schema | undefined,
   value: unknown,

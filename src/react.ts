@@ -14,7 +14,6 @@ import type { Endpoint, InputArgs, WriteMethod } from "./endpoint.js"
 
 const ClientContext = createContext<Client | undefined>(undefined)
 
-/** Gives the hooks below it their client. */
 export function TagfetchProvider(props: { client: Client; children?: ReactNode }) {
   return createElement(ClientContext.Provider, { value: props.client }, props.children)
 }
@@ -25,14 +24,11 @@ function useClient(): Client & Cache {
   return client as Client & Cache
 }
 
-/** After you handle `isLoading` and `error`, TypeScript knows that `data` is there. */
 export type QueryResult<Output> =
   | { readonly isLoading: true; readonly data: undefined; readonly error: undefined }
   | { readonly isLoading: false; readonly data: Output; readonly error: undefined }
-  /** `data` is still there when only a background refetch failed. */
   | { readonly isLoading: false; readonly data: Output | undefined; readonly error: Error }
 
-/** Shows an endpoint's data, loads it when needed and updates when it changes. */
 export function useQuery<Input, Output>(
   endpoint: Endpoint<"GET", Input, Output>,
   ...args: InputArgs<Input>
@@ -40,7 +36,7 @@ export function useQuery<Input, Output>(
   const client = useClient()
   const input = args[0] ?? {}
   const key = client.keyOf(endpoint, input)
-  // The key stands for the endpoint and its input, so a new object with the same values changes nothing.
+  // `key` stands for the endpoint and input, which are often new objects on every render.
   const subscribe = useCallback(
     (listener: () => void) => client.subscribe(endpoint, input, listener),
     [client, key],
@@ -49,15 +45,11 @@ export function useQuery<Input, Output>(
 }
 
 export interface MutationResult<Input, Output> {
-  /** Saves. You can ignore the promise and show `error`, or await it, and then it throws. */
   mutate: (...args: InputArgs<Input>) => Promise<Output>
-  /** True while a save from this component is running. */
   isPending: boolean
-  /** Why the last save failed. A new save resets it. */
   error: Error | undefined
 }
 
-/** Saves data with an endpoint that isn't a GET. */
 export function useMutation<M extends WriteMethod, Input, Output>(
   endpoint: Endpoint<M, Input, Output>,
   options: { optimistic?: OptimisticUpdate<Input> } = {},
@@ -75,7 +67,7 @@ export function useMutation<M extends WriteMethod, Input, Output>(
         error: call === lastCall.current ? error : state.error,
       }))
     const saved = (client as { fetch: (...all: unknown[]) => Promise<Output> }).fetch(endpoint, args[0], options)
-    // This also handles the failure, so ignoring the returned promise is safe.
+    // Also handles the rejection, so ignoring the returned promise is safe.
     saved.then(() => finish(), finish)
     return saved
   }

@@ -8,7 +8,6 @@ import { todos } from "./fixtures/todos.js"
 import { baseURL } from "./handlers.js"
 import { test } from "./test.js"
 
-/** The one token that the fake server accepts. */
 const good = "good-token"
 
 function setup(options: { token?: string | null } & Partial<AuthRefreshOptions> = {}) {
@@ -269,7 +268,6 @@ describe("the token stays private", () => {
     await collect(client.fetch(listTodos))
     server.use(http.get(`${baseURL}/todos`, () => HttpResponse.error()))
     await collect(client.fetch(listTodos))
-    // This token can't be a header value. The built-in error message for that repeats it.
     await collect(setup({ token: `${secret}\nx` }).client.fetch(listTodos))
     const leaky = createClient({
       baseURL,

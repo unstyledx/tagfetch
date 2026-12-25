@@ -1,5 +1,3 @@
-// Never runs. See errors.ts.
-// Every @ts-expect-error line must be an error, or the compiler complains.
 import { createClient, endpoint, type, type Plugin, type Schema } from "tagfetch"
 import { authRefresh } from "tagfetch/auth-refresh"
 import { retry } from "tagfetch/retry"
@@ -38,7 +36,6 @@ export async function calls() {
     plugins: [authRefresh({ getToken: () => null, refresh: async () => null }), retry({ methods: ["GET", "PUT"] })],
   })
 
-  // Path values come from the URL.
   same<Awaited<ReturnType<typeof one>>, Todo>(true)
   const one = () => client.fetch(getTodo, { path: { id: 5 } })
   await client.fetch(getNote, { path: { id: 5, noteId: "a" } })
@@ -51,7 +48,6 @@ export async function calls() {
   // @ts-expect-error this URL has no path values
   await client.fetch(listTodos, { path: { id: 5 } })
 
-  // The query can be left out only when nothing in it is required.
   same<Awaited<ReturnType<typeof all>>, Todo[]>(true)
   const all = () => client.fetch(listTodos)
   await client.fetch(listTodos, { query: { page: 1 } })
@@ -61,7 +57,6 @@ export async function calls() {
   // @ts-expect-error the text is required
   await client.fetch(search)
 
-  // The body.
   await client.fetch(addTodo, { body: { title: "a" } })
   // @ts-expect-error the body is required
   await client.fetch(addTodo)
@@ -78,11 +73,9 @@ export async function calls() {
   // @ts-expect-error there is no such method
   endpoint("FETCH", "/a")
 
-  // Without `response` the result is unknown, so nobody trusts it by accident.
   const unknownResult = await client.fetch(getNote, { path: { id: 1, noteId: 2 } })
   same<typeof unknownResult, unknown>(true)
 
-  // Cached data.
   const cached = client.getData(getTodo, { path: { id: 5 } })
   same<typeof cached, Todo | undefined>(true)
   client.setData(getTodo, { path: { id: 5 } }, (todo) => ({ ...todo, title: "b" }))
@@ -91,7 +84,6 @@ export async function calls() {
   // @ts-expect-error saves aren't cached
   client.getData(addTodo, { body: { title: "a" } })
 
-  // Options.
   const { signal } = new AbortController()
   await client.fetch(getTodo, { path: { id: 5 } }, { signal })
   await client.fetch(addTodo, { body: { title: "a" } }, {
@@ -109,7 +101,6 @@ export async function calls() {
   client.invalidate({})
 }
 
-// A schema that returns something else than it takes: callers pass text, and get a Date.
 declare const dateSchema: Schema<string, Date>
 const event = endpoint("PUT", "/event", { body: dateSchema, response: dateSchema })
 export const saveEvent = (client: ReturnType<typeof createClient>) => client.fetch(event, { body: "2027-01-01" })

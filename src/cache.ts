@@ -14,37 +14,29 @@ export type Update = (data: any) => unknown
 type SetData = (endpoint: Endpoint, input: RequestInput, update: Update) => void
 export type Optimistic = (cache: { setData: SetData }, input: RequestInput) => void
 
-/** What the hooks show. A new object is made for every change, so React can compare them. */
 export interface EntryState {
   readonly data: unknown
   readonly error: unknown
   readonly isLoading: boolean
 }
 
-/** One request that fills an entry. Everyone who needs the entry shares it. */
 interface Load {
   readonly promise: Promise<unknown>
   readonly controller: AbortController
-  /** How many `client.fetch` calls are waiting for it. */
   waiting: number
 }
 
-/** One URL with its values, and the response that came back. */
 interface Entry {
   readonly key: string
-  /** The URL without its query, for `invalidate({ url })`. */
   readonly url: string
   endpoint: Endpoint
   input: RequestInput
   tags: readonly string[]
   state: EntryState
   hasData: boolean
-  /** The data without optimistic changes. Undoing a change starts from here. */
   serverData: unknown
   loadedAt: number
-  /** True after an invalidation: the data is old, whatever its age. */
   stale: boolean
-  /** Optimistic changes whose save is still running, oldest first. */
   changes: Update[]
   load: Load | undefined
   readonly listeners: Set<() => void>
@@ -53,12 +45,9 @@ interface Entry {
 
 const loading: EntryState = { data: undefined, error: undefined, isLoading: true }
 
-/** Layer 2: keeps responses and shares requests. It knows nothing about React. */
 export function createCache(send: Send, options: CacheOptions) {
-  // A Map keeps its order. Used entries move to the end, so the first is the one used longest ago.
+  // In order of use: the first entry is the one used longest ago.
   const entries = new Map<string, Entry>()
-
-  // ---- Finding entries ----
 
   function locate(endpoint: Endpoint, input: RequestInput): { key: string; url: string } {
     const extra = endpoint.options.key?.(input)
@@ -66,7 +55,7 @@ export function createCache(send: Send, options: CacheOptions) {
       const url = buildURL(options.baseURL, endpoint, input.path, input.query)
       return { key: extra === undefined ? url.href : `${url.href} ${extra}`, url: url.origin + url.pathname }
     } catch (error) {
-      // An unusable value has no URL. Loading this entry fails with the same error.
+      // Loading this entry fails with the same error.
       return { key: String(error), url: "" }
     }
   }
@@ -92,7 +81,6 @@ export function createCache(send: Send, options: CacheOptions) {
     entry.endpoint = endpoint
     entry.input = input
     entry.tags = tagsOf(endpoint.options.tags, input)
-    entries.set(key, entry)
     markUsed(entry)
     return entry
   }
@@ -107,8 +95,6 @@ export function createCache(send: Send, options: CacheOptions) {
     for (const listener of entry.listeners) listener()
   }
 
-  // ---- Loading ----
-
   function load(entry: Entry): Load {
     const controller = new AbortController()
     const started: Load = {
@@ -120,10 +106,10 @@ export function createCache(send: Send, options: CacheOptions) {
     clearTimeout(entry.dropTimer)
     started.promise.then(
       (data) => {
-        if (entry.load !== started) return // replaced or no longer wanted, so ignore the answer
+        if (entry.load !== started) return
         entry.load = undefined
         if (entry.changes.length) {
-          entry.stale = true // an optimistic change is on screen, so load again after its save
+          entry.stale = true
         } else {
           entry.hasData = true
           entry.serverData = data
@@ -143,7 +129,6 @@ export function createCache(send: Send, options: CacheOptions) {
     return started
   }
 
-  /** Makes the cache ignore a running load. It is cancelled too, unless a caller waits for it. */
   function ignoreLoad(entry: Entry): boolean {
     const running = entry.load
     entry.load = undefined
@@ -151,7 +136,6 @@ export function createCache(send: Send, options: CacheOptions) {
     return running !== undefined
   }
 
-  /** Loads old data again if it is on screen. Otherwise that waits until someone needs it. */
   function reload(entry: Entry): void {
     if (entry.stale && entry.listeners.size && !entry.changes.length && !entry.load) load(entry)
   }
@@ -175,8 +159,6 @@ export function createCache(send: Send, options: CacheOptions) {
     }
   }
 
-  // ---- Dropping what nobody uses ----
-
   function inUse(entry: Entry): boolean {
     return entry.listeners.size > 0 || entry.load !== undefined || entry.changes.length > 0
   }
@@ -196,7 +178,7 @@ export function createCache(send: Send, options: CacheOptions) {
     if (inUse(entry)) return
     if (!entry.hasData) return drop(entry)
     entry.dropTimer = after(entry.endpoint.options.keepFor ?? options.keepFor, () => drop(entry))
-    // In Node, don't keep a finished script running just to clean up.
+    // Otherwise a finished Node script keeps running until the timer ends.
     ;(entry.dropTimer as { unref?: () => void } | undefined)?.unref?.()
   }
 
@@ -212,9 +194,6 @@ export function createCache(send: Send, options: CacheOptions) {
     }
   }
 
-  // ---- Changing data by hand ----
-
-  /** Shows the server's data with every running optimistic change on top. */
   function showChanges(entry: Entry): void {
     const data = entry.changes.reduce(applyChange, entry.serverData)
     setState(entry, { ...entry.state, data })
@@ -242,11 +221,10 @@ export function createCache(send: Send, options: CacheOptions) {
   ): Promise<unknown> {
     const changed: { entry: Entry; update: Update }[] = []
 
-    /** Takes this save's changes off the entries: kept for good, or undone. */
     function settle(succeeded: boolean): void {
       for (const { entry, update } of changed) {
         const position = entry.changes.indexOf(update)
-        if (position < 0) continue // client.clear() ran in the meantime
+        if (position < 0) continue
         entry.changes.splice(position, 1)
         if (succeeded) entry.serverData = applyChange(entry.serverData, update)
         // A load from before this moment may not know about the save.
@@ -262,6 +240,7 @@ export function createCache(send: Send, options: CacheOptions) {
       }
     }
 
+    let data: unknown
     try {
       signal.throwIfAborted()
       optimistic?.(
@@ -270,29 +249,26 @@ export function createCache(send: Send, options: CacheOptions) {
             const entry = entries.get(locate(target, targetInput).key)
             if (!entry?.hasData) return
             const data = update(entry.state.data)
-            const own: Update = (old) => update(old) // unique, even if the same function is used twice
-            entry.changes.push(own)
-            changed.push({ entry, update: own })
+            entry.changes.push(update)
+            changed.push({ entry, update })
             markUsed(entry)
             setState(entry, { ...entry.state, data })
           },
         },
         input,
       )
-      const data = await send(endpoint, input, signal)
-      settle(true)
-      const tags = new Set(tagsOf(endpoint.options.invalidates, input))
-      invalidateWhere((entry) => entry.tags.some((tag) => tags.has(tag)))
-      finish()
-      return data
+      data = await send(endpoint, input, signal)
     } catch (error) {
       settle(false)
       finish()
       throw error
     }
+    settle(true)
+    const tags = tagsOf(endpoint.options.invalidates, input)
+    invalidateWhere((entry) => entry.tags.some((tag) => tags.includes(tag)))
+    finish()
+    return data
   }
-
-  // ---- Invalidating ----
 
   function invalidateWhere(matches: (entry: Entry) => boolean): void {
     for (const entry of [...entries.values()].filter(matches)) {
@@ -324,29 +300,21 @@ export function createCache(send: Send, options: CacheOptions) {
     },
 
     clear(): void {
-      const all = [...entries.values()]
-      entries.clear()
-      for (const entry of all) {
+      for (const entry of [...entries.values()]) {
         ignoreLoad(entry)
-        clearTimeout(entry.dropTimer)
         entry.changes = []
         entry.hasData = false
         entry.serverData = undefined
-        if (entry.listeners.size) entries.set(entry.key, entry)
-      }
-      for (const entry of entries.values()) {
         setState(entry, loading)
-        load(entry)
+        if (entry.listeners.size) load(entry)
+        else drop(entry)
       }
     },
-
-    // ---- For the hooks ----
 
     keyOf: (endpoint: Endpoint, input: RequestInput): string => locate(endpoint, input).key,
 
     stateOf: (key: string): EntryState => entries.get(key)?.state ?? loading,
 
-    /** Keeps an entry loaded while it is on screen. Returns the function that ends that. */
     subscribe(endpoint: Endpoint, input: RequestInput, listener: () => void): () => void {
       const entry = open(endpoint, input)
       clearTimeout(entry.dropTimer)
@@ -356,7 +324,7 @@ export function createCache(send: Send, options: CacheOptions) {
       return () => {
         entry.listeners.delete(listener)
         markUsed(entry)
-        // Wait a moment: when a component moves or Strict Mode checks it, it subscribes again at once.
+        // A component that moves subscribes again at once and keeps its request.
         queueMicrotask(() => stopIfUnused(entry))
       }
     },
@@ -369,7 +337,7 @@ function tagsOf(tags: Endpoint["options"]["tags"], input: RequestInput): readonl
   return typeof tags === "function" ? tags(input) : (tags ?? [])
 }
 
-/** Changes run again when another save is undone. One that no longer fits is skipped. */
+// A change may no longer fit the data once another save is undone.
 function applyChange(data: unknown, update: Update): unknown {
   try {
     return update(data)

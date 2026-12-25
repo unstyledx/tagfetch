@@ -3,7 +3,6 @@ import { todos, type Todo } from "./fixtures/todos.js"
 
 export const baseURL = "https://api.test"
 
-/** How the fake server answers unless a test says otherwise with `server.use(...)`. */
 export const handlers = [
   http.get(`${baseURL}/todos`, () => HttpResponse.json(todos)),
 

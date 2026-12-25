@@ -15,7 +15,6 @@ beforeEach(() => {
 })
 
 describe("what is tried again", () => {
-  /** Moves the clock in small steps until the call has failed. */
   async function callUntilDone(endpoint: Endpoint, input: object, options: RetryOptions, clock: Clock) {
     const client = createClient({ baseURL, plugins: [retry(options)] })
     const result = client.fetch(endpoint, input).catch((error) => error)
@@ -62,8 +61,7 @@ describe("what is tried again", () => {
   })
 })
 
-// These check the clock to the millisecond. A real fetch takes a few turns of the event
-// loop, so here the transport answers at once instead.
+// Millisecond checks need a transport that answers at once. A real fetch takes a few event loop turns.
 describe("how long it waits", () => {
   const setup = (headers?: Record<string, string>, options?: RetryOptions) => {
     const transport = vi.fn(async () => new Response(null, { status: 503, headers }))

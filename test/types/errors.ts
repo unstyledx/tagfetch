@@ -1,4 +1,4 @@
-// Never runs. `pnpm test:types` compiles it against dist with TypeScript 5.5 and the newest one.
+// Only compiled, never run.
 import { HttpError, ValidationError } from "tagfetch"
 
 export function describe(error: unknown): string | number {

@@ -3,7 +3,6 @@ import { getTodo, listTodos, updateTodo } from "./api.js"
 
 export function DoneButton({ id }: { id: number }) {
   const update = useMutation(updateTodo, {
-    // Shown at once, and undone if the save fails.
     optimistic: (cache, { path, body }) => {
       cache.setData(getTodo, { path }, (todo) => ({ ...todo, ...body }))
       cache.setData(listTodos, { query: { page: 1 } }, (todos) =>

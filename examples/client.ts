@@ -17,6 +17,5 @@ export const client = createClient({
 
 export function logOut() {
   session.accessToken = null
-  client.clear() // the next user must not see this user's data
-  // Go to the login page here.
+  client.clear()
 }

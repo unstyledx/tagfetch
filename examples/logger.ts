@@ -5,7 +5,7 @@ export const logger = (log: (line: string) => void = console.log): Plugin => ({
   async handle(request, next) {
     const started = Date.now()
     const response = await next(request)
-    // `endpoint` is the URL as you defined it, without values. Never log `request.headers`.
+    // `endpoint` holds no values and no token, unlike `url` and `headers`.
     log(`${request.endpoint} ${response.status} ${Date.now() - started} ms`)
     return response
   },

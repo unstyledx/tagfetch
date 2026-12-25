@@ -1,4 +1,3 @@
-// Never runs. See errors.ts.
 import { createClient, endpoint, type } from "tagfetch"
 import { TagfetchProvider, useMutation, useQuery } from "tagfetch/react"
 

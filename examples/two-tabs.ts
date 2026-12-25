@@ -2,7 +2,6 @@ import { authRefresh } from "tagfetch/auth-refresh"
 
 const getToken = () => localStorage.getItem("token")
 
-/** For servers that accept each refresh token only once: only one tab at a time refreshes. */
 export const oneRefreshForAllTabs = authRefresh({
   getToken,
   refresh: () => {

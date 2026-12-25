@@ -5,7 +5,6 @@ import { vi } from "vitest"
 import type { Cache } from "../src/cache.js"
 import { baseURL } from "./handlers.js"
 
-/** Uses an entry the way a component on screen does, but without React. */
 export function watch(client: Client, endpoint: Endpoint, input = {}) {
   const cache = client as Client & Cache
   const key = cache.keyOf(endpoint, input)
@@ -15,7 +14,6 @@ export function watch(client: Client, endpoint: Endpoint, input = {}) {
     get state() {
       return cache.stateOf(key)
     },
-    /** Waits until the data looks like this. */
     shows: (data: unknown) =>
       vi.waitFor(() => {
         const shown = cache.stateOf(key).data
@@ -24,7 +22,6 @@ export function watch(client: Client, endpoint: Endpoint, input = {}) {
   }
 }
 
-/** Holds back every answer to a URL until the test gives one. */
 export function holdBack(server: SetupServer, path: string, method: "get" | "post" | "patch" = "get") {
   const waiting: ((response: Response) => void)[] = []
   const signals: AbortSignal[] = []
@@ -40,7 +37,6 @@ export function holdBack(server: SetupServer, path: string, method: "get" | "pos
     })
   return {
     arrived,
-    /** Answers request number `index`, counted from 0. */
     async answer(index: number, data: unknown, status = 200) {
       await arrived(index + 1)
       waiting[index]!(Response.json(data, { status }))

@@ -7,9 +7,7 @@ import { listTodos } from "./endpoints.js"
 
 // Real servers, because a fake can't show which headers fetch keeps on a redirect.
 interface Fixtures {
-  /** Another site. It keeps the headers of every request it gets. */
   otherSite: { url: string; received: IncomingHttpHeaders[] }
-  /** The API. It redirects every request to the other site. */
   api: { url: string }
 }
 

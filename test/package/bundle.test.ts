@@ -1,7 +1,6 @@
 import { build } from "esbuild"
 import { expect, test } from "vitest"
 
-/** Bundles a small app the way a bundler does, and lists the tagfetch files that ended up in it. */
 async function bundle(code: string) {
   const result = await build({
     stdin: { contents: code, resolveDir: import.meta.dirname, loader: "ts" },
@@ -42,7 +41,6 @@ test("the hooks bring no plugin code either", async () => {
   expect(files).not.toContain("retry.js")
 })
 
-// Proves that the checks above would notice plugin code.
 test("a plugin is only there when it is imported", async () => {
   const { files, text } = await bundle(`${app}; import { retry } from "tagfetch/retry"; console.log(retry())`)
   expect(files).toContain("retry.js")

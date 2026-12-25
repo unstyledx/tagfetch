@@ -72,25 +72,23 @@ export const client = createClient({
 
 export function logOut() {
   session.accessToken = null
-  client.clear() // the next user must not see this user's data
-  // Go to the login page here.
+  client.clear()
 }
 ```
 
 <!-- examples/session.ts -->
 ```ts
-// Your app owns the token. tagfetch only asks for it.
 export const session = {
   accessToken: null as string | null,
 
   async refresh(): Promise<string | null> {
-    // Plain fetch, never the client: a call through the client would wait for itself.
+    // Plain fetch, because a call through the client would wait for itself.
     const response = await fetch("https://api.example.com/auth/refresh", {
       method: "POST",
       credentials: "include",
     })
-    if (response.status === 401) return null // the session is over
-    if (!response.ok) throw new Error("The token refresh failed") // not over, so try again later
+    if (response.status === 401) return null
+    if (!response.ok) throw new Error("The token refresh failed")
     const { accessToken } = await response.json()
     session.accessToken = accessToken
     return accessToken
@@ -218,15 +216,17 @@ export async function titleOf(id: number) {
 }
 
 export async function addAndRefresh(title: string) {
-  await client.fetch(addTodo, { body: { title } }) // refetches what is on screen with the tag "todos"
-  client.invalidate({ url: "/stats" }) // the same by hand, for every page of a URL
+  await client.fetch(addTodo, { body: { title } })
+  client.invalidate({ url: "/stats" })
 }
 
 export function rename(id: number, title: string) {
-  client.setData(getTodo, { path: { id } }, (todo) => ({ ...todo, title })) // changes the cache only
+  client.setData(getTodo, { path: { id } }, (todo) => ({ ...todo, title }))
   return client.getData(getTodo, { path: { id } })
 }
 ```
+
+`setData` changes the cache only and sends nothing.
 
 `client.fetch` returns cached data for a GET while it is fresh. Pass `{ signal }` as the third argument to cancel a call.
 
@@ -266,7 +266,6 @@ import { getTodo, listTodos, updateTodo } from "./api.js"
 
 export function DoneButton({ id }: { id: number }) {
   const update = useMutation(updateTodo, {
-    // Shown at once, and undone if the save fails.
     optimistic: (cache, { path, body }) => {
       cache.setData(getTodo, { path }, (todo) => ({ ...todo, ...body }))
       cache.setData(listTodos, { query: { page: 1 } }, (todos) =>
@@ -299,7 +298,7 @@ export const client = createClient({
       handle(request, next) {
         const headers = new Headers(request.headers)
         headers.set("Accept-Language", settings.language)
-        return next({ ...request, headers, credentials: "include" }) // any fetch option works here
+        return next({ ...request, headers })
       },
     },
   ],
@@ -307,7 +306,7 @@ export const client = createClient({
 
 export const getHelp = endpoint("GET", "/help", {
   response: type<string>(),
-  key: () => settings.language, // the URL is the same, so the key has to tell the languages apart
+  key: () => settings.language,
 })
 ```
 
@@ -324,14 +323,14 @@ export const logger = (log: (line: string) => void = console.log): Plugin => ({
   async handle(request, next) {
     const started = Date.now()
     const response = await next(request)
-    // `endpoint` is the URL as you defined it, without values. Never log `request.headers`.
+    // `endpoint` holds no values and no token, unlike `url` and `headers`.
     log(`${request.endpoint} ${response.status} ${Date.now() - started} ms`)
     return response
   },
 })
 ```
 
-Don't change `request`. Pass a copy to `next`, and call `next` again to send it again. A plugin sees a 4xx or 5xx as a normal response. If it reads the body, it has to read `response.clone()`.
+Don't change `request`. Pass a copy to `next`. It can hold any option of fetch, such as `credentials`. To retry, call `next` again. A plugin sees a 4xx or 5xx as a normal response. If it reads the body, it has to read `response.clone()`.
 
 ### `retry()`
 
@@ -375,7 +374,6 @@ import { authRefresh } from "tagfetch/auth-refresh"
 
 const getToken = () => localStorage.getItem("token")
 
-/** For servers that accept each refresh token only once: only one tab at a time refreshes. */
 export const oneRefreshForAllTabs = authRefresh({
   getToken,
   refresh: () => {

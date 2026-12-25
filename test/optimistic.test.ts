@@ -10,7 +10,6 @@ import { holdBack, watch } from "./watch.js"
 const first = { path: { id: 1 } }
 const [milk] = todos as [Todo]
 
-/** Saves a change to todo 1 and shows it at once. */
 const save = (client: Client, change: Partial<Omit<Todo, "id">>) =>
   client.fetch(
     updateTodo,

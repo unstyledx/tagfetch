@@ -33,7 +33,6 @@ jobs:
       - run: pnpm test:package
 
   dependencies:
-    # Fails when a pull request adds a package with a known vulnerability.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     name: Dependency scan

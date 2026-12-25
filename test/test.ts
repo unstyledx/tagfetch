@@ -4,13 +4,9 @@ import { expect, test as base, vi } from "vitest"
 import { baseURL, handlers } from "./handlers.js"
 
 interface Fixtures {
-  /** The fake server. A request without a handler fails the test. */
   server: SetupServer
-  /** Every request that reached the server, such as "GET /todos?page=1". */
   sent: string[]
-  /** A new client for every test. */
   client: Client
-  /** A clock that only moves when the test says so: `await clock.tick(30_000)`. */
   clock: { tick: (ms: number) => Promise<unknown> }
 }
 
@@ -43,7 +39,7 @@ export const test = base.extend<Fixtures>({
   },
 
   clock: async ({}, use) => {
-    // The fake server needs the rest of the timers to be real.
+    // The fake server needs the other timers to be real.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
     await use({ tick: (ms) => vi.advanceTimersByTimeAsync(ms) })
     vi.useRealTimers()

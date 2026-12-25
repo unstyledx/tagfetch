@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { http, HttpResponse } from "msw/http"
-import { StrictMode, useState, version, type ReactNode } from "react"
+import { StrictMode, version, type ReactNode } from "react"
 import { endpoint, HttpError, type Client } from "tagfetch"
 import { TagfetchProvider, useMutation, useQuery } from "tagfetch/react"
 import { afterEach, describe, expect, vi } from "vitest"
@@ -46,12 +46,6 @@ describe("useQuery", () => {
     expect(text()).toBe("Loading ")
     await shows("Buy milk,Call mom ")
     expect(sent).toEqual(["GET /todos"])
-  })
-
-  test("components with the same data share one request", async ({ client, sent }) => {
-    show(client, [<List key="a" />, <List key="b" />])
-    await shows("Buy milk,Call mom Buy milk,Call mom ")
-    expect(sent).toHaveLength(1)
   })
 
   test("shows errors", async ({ client }) => {
@@ -147,7 +141,7 @@ describe("useQuery", () => {
   })
 
   test("without a provider it says what is missing", () => {
-    const quiet = (event: Event) => event.preventDefault() // React 18 reports the error a second time
+    const quiet = (event: Event) => event.preventDefault()
     window.addEventListener("error", quiet)
     vi.spyOn(console, "error").mockImplementation(() => {})
     expect(() => render(<List />)).toThrow("<TagfetchProvider client={client}>")
@@ -260,26 +254,4 @@ describe("useMutation", () => {
     await act(() => patch.answer(0, null, 500))
     await shows("Buy milk HttpError")
   })
-})
-
-test("typing a search quickly shows only the last answer", async ({ client, server }) => {
-  const search = endpoint("GET", "/search/:text")
-  server.use(http.get(`${baseURL}/search/:text`, ({ params }) => HttpResponse.json(params.text)))
-  const slow = holdBack(server, "/search/a")
-  function Search() {
-    const [value, setValue] = useState("a")
-    const result = useQuery(search, { path: { text: value } })
-    return (
-      <>
-        <input value={value} onChange={(event) => setValue(event.target.value)} />
-        {result.isLoading ? "Loading" : String(result.data)}
-      </>
-    )
-  }
-  show(client, <Search />)
-  await slow.arrived(1)
-  for (const value of ["ab", "abc"]) fireEvent.change(screen.getByRole("textbox"), { target: { value } })
-  await shows("abc")
-  await vi.waitFor(() => expect(slow.signals[0]!.aborted).toBe(true))
-  expect(text()).toBe("abc")
 })

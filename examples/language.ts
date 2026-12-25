@@ -10,7 +10,7 @@ export const client = createClient({
       handle(request, next) {
         const headers = new Headers(request.headers)
         headers.set("Accept-Language", settings.language)
-        return next({ ...request, headers, credentials: "include" }) // any fetch option works here
+        return next({ ...request, headers })
       },
     },
   ],
@@ -18,5 +18,5 @@ export const client = createClient({
 
 export const getHelp = endpoint("GET", "/help", {
   response: type<string>(),
-  key: () => settings.language, // the URL is the same, so the key has to tell the languages apart
+  key: () => settings.language,
 })

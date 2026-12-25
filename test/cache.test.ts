@@ -228,22 +228,7 @@ describe("requests that nobody needs", () => {
 })
 
 describe("clear", () => {
-  test("a late answer from the old user can't fill the cache", async ({ client, server }) => {
-    const list = holdBack(server, "/todos")
-    const oldCall = client.fetch(listTodos)
-    await list.arrived(1)
-
-    client.clear()
-    await list.answer(0, ["old user"])
-    await expect(oldCall).resolves.toEqual(["old user"]) // only for the code that asked for it
-    expect(client.getData(listTodos)).toBeUndefined()
-
-    const newCall = client.fetch(listTodos)
-    await list.answer(1, ["new user"])
-    await expect(newCall).resolves.toEqual(["new user"])
-  })
-
-  test("a new call doesn't join a request of the old user", async ({ client, server }) => {
+  test("a late answer from the old user can't fill the cache or reach a new call", async ({ client, server }) => {
     const list = holdBack(server, "/todos")
     const oldCall = client.fetch(listTodos)
     await list.arrived(1)

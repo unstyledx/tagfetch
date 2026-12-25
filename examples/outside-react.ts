@@ -13,11 +13,11 @@ export async function titleOf(id: number) {
 }
 
 export async function addAndRefresh(title: string) {
-  await client.fetch(addTodo, { body: { title } }) // refetches what is on screen with the tag "todos"
-  client.invalidate({ url: "/stats" }) // the same by hand, for every page of a URL
+  await client.fetch(addTodo, { body: { title } })
+  client.invalidate({ url: "/stats" })
 }
 
 export function rename(id: number, title: string) {
-  client.setData(getTodo, { path: { id } }, (todo) => ({ ...todo, title })) // changes the cache only
+  client.setData(getTodo, { path: { id } }, (todo) => ({ ...todo, title }))
   return client.getData(getTodo, { path: { id } })
 }

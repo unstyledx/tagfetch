@@ -4,13 +4,10 @@ import { NetworkError } from "./errors.js"
 import type { Plugin } from "./request.js"
 
 export interface RetryOptions {
-  /** How many more tries after the first one. Default: 2. */
   times?: number
-  /** Only add methods that are safe to repeat on your server. Default: ["GET"]. */
   methods?: readonly Method[]
 }
 
-/** Tries again after a network error, a 429 or a 5xx. Timeouts and other errors are final. */
 export function retry({ times = 2, methods = ["GET"] }: RetryOptions = {}): Plugin {
   return {
     name: "retry",
@@ -18,7 +15,6 @@ export function retry({ times = 2, methods = ["GET"] }: RetryOptions = {}): Plug
       const tries = (methods as readonly string[]).includes(request.method) ? times : 0
 
       for (let tried = 0; ; tried++) {
-        // About 1 second, then 2, then 4. The randomness keeps many users from retrying together.
         let wait = 1000 * 2 ** tried * (0.8 + Math.random() * 0.4)
         try {
           const response = await next(request)
@@ -34,7 +30,6 @@ export function retry({ times = 2, methods = ["GET"] }: RetryOptions = {}): Plug
   }
 }
 
-/** Reads Retry-After, which holds either seconds or a date. */
 function serverWait(response: Response): number | undefined {
   const value = response.headers.get("Retry-After")
   if (!value) return undefined

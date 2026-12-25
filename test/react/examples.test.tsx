@@ -18,7 +18,6 @@ import type { Todo } from "../fixtures/todos.js"
 import { test } from "../test.js"
 import { watch } from "../watch.js"
 
-// The examples in README.md and AGENTS.md are these same files. See docs.test.ts.
 const api = "https://api.example.com"
 let list: Todo[]
 let refreshes: number
@@ -127,13 +126,11 @@ test("the language is sent and kept apart in the cache", async ({ server }) => {
 })
 
 test("two tabs refresh once", async () => {
-  // Stands in for the browser's lock, which jsdom doesn't have: one holder at a time.
   let queue: Promise<unknown> = Promise.resolve()
   const request = (_: string, run: () => Promise<unknown>) => (queue = queue.then(run))
   vi.stubGlobal("navigator", { ...navigator, locks: { request } })
   localStorage.setItem("token", "old")
 
-  // Each call of handle on its own plugin object stands for one tab.
   const { oneRefreshForAllTabs: secondTab } = await vi.importActual<typeof import("../../examples/two-tabs.js")>(
     "../../examples/two-tabs.js?second",
   )

@@ -4,18 +4,12 @@ import { HttpError, NetworkError, TimeoutError, ValidationError } from "./errors
 import { check } from "./schema.js"
 import { buildURL, parseBaseURL } from "./url.js"
 
-/**
- * One request on its way through the plugins. Besides these fields it can hold any
- * option of `fetch`, such as `credentials`. Don't change it: pass a copy to `next`.
- */
 export interface TagfetchRequest extends Omit<RequestInit, "method" | "headers" | "signal"> {
   readonly url: string
   readonly method: string
   readonly headers: Headers
   readonly signal: AbortSignal
-  /** The endpoint as it was defined, such as "GET /todos/:id". */
   readonly endpoint: string
-  /** The client's own base URL. Compare against it before you add anything secret. */
   readonly baseURL: string
 }
 
@@ -27,15 +21,10 @@ export interface Plugin {
 }
 
 export interface RequestOptions {
-  /** Where the API lives, such as "https://api.example.com/v1". */
   baseURL: string
-  /** Run in this order around every request. Data served from the cache skips them. */
   plugins?: readonly Plugin[]
-  /** Sends the request. It must return a Response for every status. Default: fetch. */
   transport?: (request: TagfetchRequest) => Promise<Response>
-  /** Other origins that endpoints may use, such as "https://files.example.com". */
   allowedOrigins?: readonly string[]
-  /** Milliseconds before a request fails with TimeoutError. Default: 30 seconds. */
   timeout?: number
 }
 
@@ -45,7 +34,6 @@ export interface RequestInput {
   readonly body?: unknown
 }
 
-/** Layer 1: checks the input, sends one request through the plugins, checks the response. */
 export type Send = (endpoint: Endpoint, input: RequestInput, signal: AbortSignal) => Promise<unknown>
 
 export function createSend(options: RequestOptions): Send {
@@ -59,7 +47,6 @@ export function createSend(options: RequestOptions): Send {
     return plugin.handle(request, (changed) => runPlugins(index + 1, changed, timeout))
   }
 
-  /** The innermost step. A retry runs it again, so each try gets its own timeout. */
   async function attempt(request: TagfetchRequest, timeout: number): Promise<Response> {
     const { origin } = new URL(request.url)
     if (!origins.has(origin)) {
@@ -80,7 +67,7 @@ export function createSend(options: RequestOptions): Send {
       if (controller.signal.aborted) {
         throw new TimeoutError(`${request.endpoint} took longer than ${timeout} ms.`)
       }
-      // The original error is left out on purpose: some transports put the headers in it.
+      // The original error is left out, because some transports put the headers in it.
       throw new NetworkError(
         request.redirect === "error"
           ? `${request.endpoint} got no answer, or a redirect that was not followed.`
@@ -126,13 +113,12 @@ export function createSend(options: RequestOptions): Send {
   }
 }
 
-/** Reads the whole body now, so that the timeout also covers a download that gets stuck. */
+// Reads the body here, so that the timeout covers it too.
 async function readFully(response: Response): Promise<Response> {
   const body = await response.arrayBuffer()
   return new Response(body.byteLength ? body : null, response)
 }
 
-/** JSON becomes data, any other text stays text, and an empty body becomes undefined. */
 function parse(response: Response, text: string): unknown {
   if (!text) return undefined
   const isJSON = /[/+]json\b/i.test(response.headers.get("Content-Type") ?? "")
@@ -145,7 +131,6 @@ export async function httpError(name: string, response: Response): Promise<HttpE
   try {
     body = parse(response, text)
   } catch {
-    // Not JSON after all. The text is still useful to whoever handles the error.
   }
   return new HttpError(`${name} failed with status ${response.status}.`, response.status, body)
 }

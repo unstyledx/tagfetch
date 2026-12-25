@@ -3,9 +3,7 @@ import { ValidationError } from "./errors.js"
 
 type Values = Readonly<Record<string, unknown>>
 
-/** Checks the base URL once, when the client is created. */
 export function parseBaseURL(baseURL: string): string {
-  // In a browser, "/api" is relative to the page. Node has no page, so it needs a full URL.
   const url = new URL(baseURL, globalThis.location?.href)
   if (!/^https?:$/.test(url.protocol) || url.search || url.hash) {
     throw new Error(`baseURL "${baseURL}" must be an http(s) URL without "?" or "#".`)
@@ -13,12 +11,11 @@ export function parseBaseURL(baseURL: string): string {
   return url.href.replace(/\/+$/, "")
 }
 
-/** Joins text instead of resolving it, so a URL that starts with "//" stays on the base host. */
+// Joined as text, so a URL that starts with "//" stays on the base host.
 export function joinURL(baseURL: string, url: string): URL {
   return new URL(url.startsWith("/") ? baseURL + url : url)
 }
 
-/** Fills in the path values and adds the query. The result is also the cache key. */
 export function buildURL(baseURL: string, endpoint: Endpoint, path: Values = {}, query: Values = {}): URL {
   const filled = endpoint.url
     .split("/")
@@ -38,7 +35,7 @@ export function buildURL(baseURL: string, endpoint: Endpoint, path: Values = {},
       url.searchParams.append(name, String(item))
     }
   }
-  url.searchParams.sort() // { a, b } and { b, a } are the same request
+  url.searchParams.sort()
   return url
 }
 
@@ -47,7 +44,7 @@ function pathValue(endpoint: Endpoint, path: Values, name: string): string {
   if (value === undefined || value === null || value === "") {
     throw invalid(`Missing path value "${name}" for ${nameOf(endpoint)}`, name)
   }
-  // URLs treat "." and ".." as "this folder" and "the folder above", even when encoded.
+  // URLs resolve "." and ".." even when they are encoded.
   if ((typeof value !== "string" && typeof value !== "number") || value === "." || value === "..") {
     throw invalid(`Path value "${name}" for ${nameOf(endpoint)} cannot be used in a URL`, name)
   }

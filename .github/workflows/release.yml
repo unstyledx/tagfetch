@@ -1,14 +1,12 @@
 name: Release
 
-# Runs when you publish a release on GitHub. npm signs the package, because it can
-# see which workflow and commit it came from. No npm token is stored anywhere.
 on:
   release:
     types: [published]
 
 permissions:
   contents: read
-  id-token: write # lets npm check that this workflow is allowed to publish
+  id-token: write # npm trusts this workflow instead of a token
 
 jobs:
   publish:
@@ -22,7 +20,7 @@ jobs:
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
-          package-manager-cache: false # a release uses no cached files
+          package-manager-cache: false
       - name: Check that the tag is the version in package.json
         env:
           TAG: ${{ github.event.release.tag_name }}

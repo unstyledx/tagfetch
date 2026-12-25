@@ -3,7 +3,6 @@ import { expect, test } from "vitest"
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8")
 
-/** Finds every code block that names its file, such as "<!-- examples/api.ts -->". */
 function examplesIn(document: string) {
   const blocks = read(document).matchAll(/<!-- (examples\/\S+) -->\n```\w+\n([\s\S]*?)```/g)
   return Array.from(blocks, ([, file, code]) => ({ file: file!, code: code! }))

@@ -10,7 +10,6 @@ const app = mkdtempSync(join(tmpdir(), "tagfetch-app-"))
 const run = (command: string, args: string[], cwd: string) => execFileSync(command, args, { cwd, encoding: "utf8", timeout: 60_000 })
 
 beforeAll(() => {
-  // Makes the same file that npm would publish, and installs it in an empty app.
   run("pnpm", ["pack", "--pack-destination", app], root)
   const tarball = readdirSync(app).find((name) => name.endsWith(".tgz"))!
   writeFileSync(
