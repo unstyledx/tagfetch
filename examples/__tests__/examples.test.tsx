@@ -4,19 +4,19 @@ import { createClient } from "tagfetch"
 import { TagfetchProvider } from "tagfetch/react"
 import { afterEach, beforeEach, describe, expect, vi } from "vitest"
 import type { SetupServer } from "msw/node"
-import { getTodo, listTodos } from "../../examples/api.js"
-import { App } from "../../examples/App.js"
-import { add } from "../../examples/checked.js"
-import { client, logOut } from "../../examples/client.js"
-import { DoneButton } from "../../examples/DoneButton.js"
-import { client as languageClient, getHelp, settings } from "../../examples/language.js"
-import { logger } from "../../examples/logger.js"
-import { addAndRefresh, rename, titleOf } from "../../examples/outside-react.js"
-import { session } from "../../examples/session.js"
-import { oneRefreshForAllTabs } from "../../examples/two-tabs.js"
-import type { Todo } from "../fixtures/todos.js"
-import { test } from "../test.js"
-import { watch } from "../watch.js"
+import { getTodo, listTodos } from "../api.js"
+import { App } from "../App.js"
+import { add } from "../checked.js"
+import { client, logOut } from "../client.js"
+import { DoneButton } from "../DoneButton.js"
+import { client as languageClient, getHelp, settings } from "../language.js"
+import { logger } from "../logger.js"
+import { addAndRefresh, rename, titleOf } from "../outside-react.js"
+import { session } from "../session.js"
+import { oneRefreshForAllTabs } from "../two-tabs.js"
+import type { Todo } from "../../src/__tests__/fixtures/todos.js"
+import { test } from "../../src/__tests__/test.js"
+import { watch } from "../../src/__tests__/watch.js"
 
 const api = "https://api.example.com"
 let list: Todo[]
@@ -142,8 +142,8 @@ test("two tabs refresh once", async () => {
   vi.stubGlobal("navigator", { ...navigator, locks: { request } })
   localStorage.setItem("token", "old")
 
-  const { oneRefreshForAllTabs: secondTab } = await vi.importActual<typeof import("../../examples/two-tabs.js")>(
-    "../../examples/two-tabs.js?second",
+  const { oneRefreshForAllTabs: secondTab } = await vi.importActual<typeof import("../two-tabs.js")>(
+    "../two-tabs.js?second",
   )
   const open = (plugin: typeof secondTab) => createClient({ baseURL: api, plugins: [plugin] })
   await Promise.all([open(oneRefreshForAllTabs).fetch(listTodos), open(secondTab).fetch(listTodos)])

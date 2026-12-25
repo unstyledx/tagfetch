@@ -1,6 +1,6 @@
 packages:
   - .
-  - test/react-18
+  - src/__tests__/react-18
 # esbuild works without its install script, so no package needs to run one.
 allowBuilds:
   esbuild: false

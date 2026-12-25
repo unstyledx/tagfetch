@@ -19,6 +19,6 @@
       "tagfetch/*": ["./src/*.ts"]
     }
   },
-  "include": ["src", "test", "examples", "vitest.config.ts"],
-  "exclude": ["test/types"]
+  "include": ["src", "examples", "vitest.config.ts"],
+  "exclude": ["src/__tests__/types"]
 }

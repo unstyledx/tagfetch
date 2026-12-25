@@ -39,7 +39,7 @@
     "build": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --project node --project react-19 --project react-18",
-    "test:types": "tsc -p test/types && node node_modules/typescript-5.5/bin/tsc -p test/types",
+    "test:types": "tsc -p src/__tests__/types && node node_modules/typescript-5.5/bin/tsc -p src/__tests__/types",
     "test:package": "vitest run --project package",
     "check": "pnpm typecheck && pnpm test && pnpm build && pnpm test:types && pnpm test:package"
   },

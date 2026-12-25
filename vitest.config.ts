@@ -11,7 +11,7 @@ const source = [
 const react18 = [
   {
     find: /^(react|react-dom|@testing-library\/react)(\/.*)?$/,
-    replacement: root("./test/react-18/node_modules/$1$2"),
+    replacement: root("./src/__tests__/react-18/node_modules/$1$2"),
   },
 ]
 
@@ -20,19 +20,19 @@ export default defineConfig({
     projects: [
       {
         resolve: { alias: source },
-        test: { name: "node", include: ["test/*.test.ts"] },
+        test: { name: "node", include: ["{src,examples}/__tests__/*.test.ts"] },
       },
       {
         resolve: { alias: source },
-        test: { name: "react-19", include: ["test/react/*.test.tsx"], environment: "jsdom" },
+        test: { name: "react-19", include: ["{src,examples}/__tests__/*.test.tsx"], environment: "jsdom" },
       },
       {
         resolve: { alias: [...source, ...react18] },
-        test: { name: "react-18", include: ["test/react/*.test.tsx"], environment: "jsdom" },
+        test: { name: "react-18", include: ["{src,examples}/__tests__/*.test.tsx"], environment: "jsdom" },
       },
       {
         // These run against the built files in dist, so run `pnpm build` first.
-        test: { name: "package", include: ["test/package/*.test.ts"], testTimeout: 60_000 },
+        test: { name: "package", include: ["src/__tests__/package/*.test.ts"], testTimeout: 60_000 },
       },
     ],
   },

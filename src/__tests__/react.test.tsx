@@ -4,11 +4,11 @@ import { StrictMode, version, type ReactNode } from "react"
 import { createClient, endpoint, HttpError, type Client } from "tagfetch"
 import { TagfetchProvider, useMutation, useQuery } from "tagfetch/react"
 import { afterEach, describe, expect, vi } from "vitest"
-import { addTodo, getTodo, listTodos, updateTodo } from "../endpoints.js"
-import { todos } from "../fixtures/todos.js"
-import { baseURL } from "../handlers.js"
-import { test } from "../test.js"
-import { holdBack } from "../watch.js"
+import { addTodo, getTodo, listTodos, updateTodo } from "./endpoints.js"
+import { todos } from "./fixtures/todos.js"
+import { baseURL } from "./handlers.js"
+import { test } from "./test.js"
+import { holdBack } from "./watch.js"
 
 afterEach(cleanup)
 

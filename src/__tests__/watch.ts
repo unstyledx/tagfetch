@@ -2,7 +2,7 @@ import { http, HttpResponse } from "msw/http"
 import type { SetupServer } from "msw/node"
 import type { Client, Endpoint } from "tagfetch"
 import { vi } from "vitest"
-import type { Cache } from "../src/cache.js"
+import type { Cache } from "../cache.js"
 import { baseURL } from "./handlers.js"
 
 export function watch(client: Client, endpoint: Endpoint, input = {}) {
