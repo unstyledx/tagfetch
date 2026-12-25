@@ -1,16 +1,17 @@
 import { http, HttpResponse } from "msw/http"
 import { delay } from "msw/utils/delay"
-import { createClient, endpoint, HttpError, TimeoutError, type Client } from "tagfetch"
-import { authRefresh, type AuthRefreshOptions } from "tagfetch/auth-refresh"
+import { createClient, endpoint, HttpError, TimeoutError, type Client, type TagfetchRequest } from "tagfetch"
+import { authRefresh } from "tagfetch/auth-refresh"
 import { beforeEach, describe, expect, vi } from "vitest"
 import { addTodo, getTodo, listTodos } from "./endpoints.js"
 import { todos } from "./fixtures/todos.js"
 import { baseURL } from "./handlers.js"
+import { holdBack } from "./hold-back.js"
 import { test } from "./test.js"
 
 const good = "good-token"
 
-function setup(options: { token?: string | null } & Partial<AuthRefreshOptions> = {}) {
+function setup(options: { token?: string | null } & Partial<Parameters<typeof authRefresh>[0]> = {}) {
   const session = { token: options.token === undefined ? "old-token" : options.token }
   const refresh = vi.fn(async (): Promise<string | null> => (session.token = good))
   const onExpired = vi.fn()
@@ -73,6 +74,56 @@ describe("the usual way", () => {
     expect(refresh).toHaveBeenCalledTimes(1)
   })
 
+  test("a token that getToken doesn't know yet is used too, and the next refresh still works", async () => {
+    const refresh = vi.fn(async () => good)
+    const { client, onExpired } = setup({ refresh })
+    await expect(client.fetch(listTodos)).resolves.toEqual(todos)
+    await expect(client.fetch(getTodo, { path: { id: 1 } })).resolves.toEqual(todos[0])
+    expect(refresh).toHaveBeenCalledTimes(2)
+    expect(onExpired).not.toHaveBeenCalled()
+  })
+
+  test("a 401 that arrives after such a refresh starts another one", async ({ server }) => {
+    const refresh = vi.fn(async () => good)
+    refresh.mockRejectedValueOnce(new Error("offline"))
+    const { client } = setup({ refresh })
+    await expect(client.fetch(listTodos)).rejects.toThrow("offline")
+    const late = holdBack(server, "/todos/2")
+    const slowCall = client.fetch(getTodo, { path: { id: 2 } })
+    await late.arrived(1)
+    await client.fetch(listTodos)
+    await late.answer(0, null, 401)
+    await late.answer(1, "data")
+    await expect(slowCall).resolves.toBe("data")
+    expect(refresh).toHaveBeenCalledTimes(3)
+  })
+
+  test("getToken can be async", async () => {
+    let token = good
+    const getToken = async () => token
+    const refresh = vi.fn(async (): Promise<string | null> => (token = good))
+    const { client, onExpired } = setup({ getToken, refresh })
+    await client.fetch(listTodos)
+    expect(refresh).not.toHaveBeenCalled()
+
+    token = "old-token"
+    await expect(client.fetch(getTodo, { path: { id: 1 } })).resolves.toEqual(todos[0])
+    expect(refresh).toHaveBeenCalledTimes(1)
+
+    token = "older-token"
+    refresh.mockResolvedValue(null)
+    await expect(client.fetch(getTodo, { path: { id: 2 } })).rejects.toMatchObject({ status: 401 })
+    expect(onExpired).toHaveBeenCalledTimes(1)
+  })
+
+  test("a refresh leaves no timer behind", async ({ clock: _ }) => {
+    const transport = async (request: TagfetchRequest) =>
+      new Response(null, { status: request.headers.get("Authorization") === `Bearer ${good}` ? 204 : 401 })
+    const plugins = [authRefresh({ getToken: () => "old", refresh: () => good })]
+    await createClient({ baseURL, plugins, transport }).fetch(addTodo, { body: { title: "Read" } })
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   test("a save is sent again with its body", async () => {
     const { client } = setup()
     await expect(client.fetch(addTodo, { body: { title: "Read" } })).resolves.toMatchObject({ title: "Read" })
@@ -97,6 +148,11 @@ describe("a refresh can't loop", () => {
     expect(refresh).toHaveBeenCalledTimes(1)
     expect(onExpired).toHaveBeenCalledTimes(1)
     expect(sent).toHaveLength(6)
+  })
+
+  test("onExpired can be left out", async () => {
+    const { client } = setup({ refresh: async () => null, onExpired: undefined })
+    await expect(client.fetch(listTodos)).rejects.toMatchObject({ name: "HttpError", status: 401 })
   })
 
   test("a new login after that works and can refresh again", async () => {
@@ -163,8 +219,28 @@ describe("a refresh that fails", () => {
         return new HttpResponse(null, { status: 401 })
       }),
     )
-    await callThree(client)
+    const results = await callThree(client)
+    expect(results.map((result) => (result as PromiseRejectedResult).reason?.message)).toEqual(Array(3).fill("offline"))
     expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  test("doesn't matter to an older call once the next refresh runs", async ({ server }) => {
+    let finish = (_token: string) => {}
+    const refresh = vi.fn(() => new Promise<string>((resolve) => (finish = resolve)))
+    refresh.mockRejectedValueOnce(new Error("offline"))
+    const { client } = setup({ refresh })
+    const late = holdBack(server, "/todos/2")
+    const slowCall = client.fetch(getTodo, { path: { id: 2 } })
+    await late.arrived(1)
+    await expect(client.fetch(listTodos)).rejects.toThrow("offline")
+
+    const nextCall = client.fetch(listTodos)
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(2))
+    await late.answer(0, null, 401)
+    finish(good)
+    await late.answer(1, "data")
+    await expect(slowCall).resolves.toBe("data")
+    await expect(nextCall).resolves.toEqual(todos)
   })
 
   test("can be tried again when it threw before its first await", async () => {
@@ -183,7 +259,9 @@ describe("a refresh that fails", () => {
     await vi.waitFor(() => expect(received).toHaveLength(1))
 
     await clock.tick(30_000)
-    await expect(result).resolves.toBeInstanceOf(TimeoutError)
+    const error = await result
+    expect(error).toBeInstanceOf(TimeoutError)
+    expect((error as Error).message).toBe("The token refresh took longer than 30000 ms.")
     expect(onExpired).not.toHaveBeenCalled()
   })
 
@@ -309,9 +387,14 @@ describe("the token stays private", () => {
       "Error",
       "NetworkError",
     ])
+    expect((errors[2] as Error).message).toContain('the value for the "Authorization" header')
     for (const error of errors) {
       const { message, stack, cause } = error as Error
       expect(JSON.stringify([message, stack, cause, error])).not.toContain(secret)
     }
   })
+})
+
+test("the plugin has a name", () => {
+  expect(authRefresh({ getToken: () => null, refresh: () => null }).name).toBe("auth-refresh")
 })

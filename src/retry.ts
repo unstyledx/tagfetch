@@ -3,14 +3,12 @@ import type { Method } from "./endpoint.js"
 import { NetworkError } from "./errors.js"
 import type { Plugin } from "./request.js"
 
-export interface RetryOptions {
+export function retry({ times = 2, methods = ["GET"] }: {
   /** Tries after the first one. Default: 2. */
   times?: number
   /** Methods that are safe to send twice. Default: `["GET"]`. */
   methods?: readonly Method[]
-}
-
-export function retry({ times = 2, methods = ["GET"] }: RetryOptions = {}): Plugin {
+} = {}): Plugin {
   return {
     name: "retry",
     async handle(request, next) {

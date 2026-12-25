@@ -10,7 +10,7 @@ export function abortable<T>(promise: Promise<T>, signal: AbortSignal | undefine
   return new Promise((resolve, reject) => {
     const abort = () => reject(signal.reason)
     if (signal.aborted) abort()
-    signal.addEventListener("abort", abort, { once: true })
+    signal.addEventListener("abort", abort)
     promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort))
   })
 }

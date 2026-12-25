@@ -23,6 +23,15 @@ test("a wrong body stops the request", async ({ client, sent }) => {
   expect(sent).toEqual([])
 })
 
+test("a wrong query stops the request", async ({ client, sent }) => {
+  const list = endpoint("GET", "/todos", { query: z.object({ page: z.number() }) })
+  const error = await client.fetch(list, { query: { page: "1" as never } }).catch((error: ValidationError) => error)
+
+  expect(error).toMatchObject({ name: "ValidationError", stage: "request", issues: [{ path: ["page"] }] })
+  expect((error as ValidationError).message).toMatch(/^The query of GET \/todos is not valid\. page: /)
+  expect(sent).toEqual([])
+})
+
 test("a wrong response throws and names the endpoint and field", async ({ client, server }) => {
   server.use(http.get(`${baseURL}/todos/1`, () => HttpResponse.json({ id: "1", title: "a", done: true })))
   const error = await client.fetch(getTodo, { path: { id: 1 } }).catch((error: ValidationError) => error)
@@ -53,6 +62,7 @@ test("broken JSON throws ValidationError", async ({ client, server }) => {
     name: "ValidationError",
     stage: "response",
     message: "The response is not valid JSON (GET /todos/:id).",
+    issues: [{ path: [], message: "The response is not valid JSON" }],
   })
 })
 
@@ -76,12 +86,21 @@ test("works with any library that follows Standard Schema, also when it checks l
     "~standard": {
       version: 1,
       vendor: "test",
-      validate: async () => ({ issues: [{ message: "always wrong", path: [{ key: "a" }, 0] }] }),
+      validate: async () => ({ issues: [{ message: "wrong", path: [{ key: "a" }, 0] }, { message: "too long" }] }),
     },
   }
   const save = endpoint("PUT", "/anything", { body: never })
   await expect(client.fetch(save, { body: "x" })).rejects.toMatchObject({
-    issues: [{ path: ["a", 0], message: "always wrong" }],
+    issues: [
+      { path: ["a", 0], message: "wrong" },
+      { path: [], message: "too long" },
+    ],
+    message: "The body of PUT /anything is not valid. a.0: wrong; too long",
   })
   expect(sent).toEqual([])
+})
+
+test("type<T>() follows Standard Schema too, so other libraries can use it", () => {
+  const { version, vendor, validate } = type<string>()["~standard"]
+  expect({ version, vendor, result: validate("x") }).toEqual({ version: 1, vendor: "tagfetch", result: { value: "x" } })
 })

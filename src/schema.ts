@@ -1,7 +1,7 @@
 import { ValidationError, type Issue } from "./errors.js"
 
 // Copied from the Standard Schema specification, which allows it, to avoid a dependency.
-export interface Schema<Input = unknown, Output = Input> {
+export type Schema<Input = unknown, Output = Input> = {
   readonly "~standard": {
     readonly version: 1
     readonly vendor: string
@@ -12,15 +12,12 @@ export interface Schema<Input = unknown, Output = Input> {
 
 type SchemaResult<Output> =
   | { readonly value: Output; readonly issues?: undefined }
-  | { readonly issues: readonly SchemaIssue[] }
-
-interface SchemaIssue {
-  readonly message: string
-  readonly path?: readonly (PropertyKey | { readonly key: PropertyKey })[] | undefined
-}
-
-export type SchemaInput<S> = S extends Schema<infer Input, any> ? Input : never
-export type SchemaOutput<S> = S extends Schema<any, infer Output> ? Output : never
+  | {
+      readonly issues: readonly {
+        readonly message: string
+        readonly path?: readonly (PropertyKey | { readonly key: PropertyKey })[] | undefined
+      }[]
+    }
 
 export function type<T>(): Schema<T> {
   return {

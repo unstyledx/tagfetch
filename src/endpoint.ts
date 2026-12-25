@@ -1,4 +1,4 @@
-import type { Schema, SchemaInput, SchemaOutput } from "./schema.js"
+import type { Schema } from "./schema.js"
 
 export type WriteMethod = "POST" | "PUT" | "PATCH" | "DELETE"
 export type Method = "GET" | WriteMethod
@@ -11,25 +11,21 @@ type PathNames<Url extends string> = Url extends `${infer Segment}/${infer Rest}
   ? NamesIn<Segment> | PathNames<Rest>
   : NamesIn<Url>
 
-type PathPart<Url extends string> = [PathNames<Url>] extends [never]
+type InputOf<Url extends string, Query, Body> = ([PathNames<Url>] extends [never]
   ? { path?: never }
-  : { path: { [Name in PathNames<Url>]: string | number } }
+  : { path: { [Name in PathNames<Url>]: string | number } }) &
+  (Query extends Schema<infer Values, any>
+    ? {} extends Values
+      ? { query?: Values }
+      : { query: Values }
+    : { query?: never }) &
+  (Body extends Schema<infer Value, any> ? { body: Value } : { body?: never })
 
-type QueryPart<Query> = Query extends AnySchema
-  ? {} extends SchemaInput<Query>
-    ? { query?: SchemaInput<Query> }
-    : { query: SchemaInput<Query> }
-  : { query?: never }
-
-type BodyPart<Body> = Body extends AnySchema ? { body: SchemaInput<Body> } : { body?: never }
-
-type InputOf<Url extends string, Query, Body> = PathPart<Url> & QueryPart<Query> & BodyPart<Body>
-
-type OutputOf<Response> = Response extends AnySchema ? SchemaOutput<Response> : unknown
+type OutputOf<Response> = Response extends Schema<any, infer Output> ? Output : unknown
 
 type Tags<Input> = readonly string[] | ((input: Input) => readonly string[])
 
-interface SharedOptions<Query, Response> {
+type SharedOptions<Query, Response> = {
   /** Schema of the query values, or `type<T>()`. */
   query?: Query
   /** Schema of the response, or `type<T>()`. Default: unknown. */
@@ -38,7 +34,7 @@ interface SharedOptions<Query, Response> {
   timeout?: number
 }
 
-interface ReadOptions<Input, Query, Response> extends SharedOptions<Query, Response> {
+type ReadOptions<Input, Query, Response> = SharedOptions<Query, Response> & {
   /** Labels that `invalidates` and `client.invalidate({ tag })` refer to. */
   tags?: Tags<Input>
   /** Extra text for the cache key, for anything the URL does not show. */
@@ -49,14 +45,14 @@ interface ReadOptions<Input, Query, Response> extends SharedOptions<Query, Respo
   keepFor?: number
 }
 
-interface WriteOptions<Input, Query, Body, Response> extends SharedOptions<Query, Response> {
+type WriteOptions<Input, Query, Body, Response> = SharedOptions<Query, Response> & {
   /** Schema of the body, or `type<T>()`. Sent as JSON, except FormData. */
   body?: Body
   /** Tags whose data loads again after a success. */
   invalidates?: Tags<Input>
 }
 
-export interface Endpoint<M extends Method = Method, Input = any, Output = unknown> {
+export type Endpoint<M extends Method = Method, Input = any, Output = unknown> = {
   readonly method: M
   readonly url: string
   readonly options: ReadOptions<any, Schema, Schema> & WriteOptions<any, Schema, Schema, Schema>

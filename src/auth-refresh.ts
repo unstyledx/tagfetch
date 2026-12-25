@@ -4,7 +4,9 @@ import { httpError, type Plugin, type TagfetchRequest } from "./request.js"
 
 type Token = string | null | undefined
 
-export interface AuthRefreshOptions {
+const refreshTimeout = 30_000
+
+export function authRefresh(options: {
   /** Returns the current token, or null when nobody is logged in. */
   getToken: () => Token | Promise<Token>
   /** Saves and returns a new token, or null when the session is over. Use plain fetch, not this client. */
@@ -15,11 +17,7 @@ export interface AuthRefreshOptions {
   headers?: (token: string) => Record<string, string>
   /** Says whether a response means that the token is old. Default: status 401. */
   shouldRefresh?: (response: Response) => boolean | Promise<boolean>
-}
-
-const refreshTimeout = 30_000
-
-export function authRefresh(options: AuthRefreshOptions): Plugin {
+}): Plugin {
   const { getToken, refresh, onExpired, shouldRefresh = (response) => response.status === 401 } = options
   let refreshing: Promise<Token> | undefined
   // Without this, `onExpired: () => client.clear()` would start one refresh after another.

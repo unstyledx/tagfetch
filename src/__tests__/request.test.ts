@@ -1,7 +1,8 @@
+import { getEventListeners } from "node:events"
 import { http, HttpResponse } from "msw/http"
 import { delay } from "msw/utils/delay"
 import { createClient, endpoint, HttpError, NetworkError, TimeoutError, type, type Plugin } from "tagfetch"
-import { describe, expect } from "vitest"
+import { describe, expect, vi } from "vitest"
 import { addTodo, getTodo, listTodos } from "./endpoints.js"
 import { todos } from "./fixtures/todos.js"
 import { baseURL } from "./handlers.js"
@@ -21,11 +22,18 @@ describe("sending", () => {
     expect(sent).toEqual(["GET /todos?page=2", "POST /todos"])
   })
 
+  test("says that a body is JSON, and only when there is one", async ({ client, server }) => {
+    const types: (string | null)[] = []
+    server.events.on("request:start", ({ request }) => void types.push(request.headers.get("Content-Type")))
+    await client.fetch(listTodos)
+    await client.fetch(addTodo, { body: { title: "Read" } })
+    expect(types).toEqual([null, "application/json"])
+  })
+
   test("keeps the path of the base URL", async ({ server, sent }) => {
     server.use(http.get(`${baseURL}/v1/todos`, () => HttpResponse.json([])))
-    const client = createClient({ baseURL: `${baseURL}/v1/` })
-    await client.fetch(listTodos)
-    expect(sent).toEqual(["GET /v1/todos"])
+    for (const end of ["", "/", "//"]) await createClient({ baseURL: `${baseURL}/v1${end}` }).fetch(listTodos)
+    expect(sent).toEqual(["GET /v1/todos", "GET /v1/todos", "GET /v1/todos"])
   })
 
   test("sends FormData as it is", async ({ client, server }) => {
@@ -47,6 +55,19 @@ describe("sending", () => {
     )
     await expect(client.fetch(endpoint("GET", "/text"))).resolves.toBe("123")
     await expect(client.fetch(endpoint("DELETE", "/todos/1"))).resolves.toBeUndefined()
+  })
+
+  test("returns text when the answer doesn't say what it is", async () => {
+    const client = createClient({ baseURL, transport: async () => new Response(new Blob(["123"])) })
+    await expect(client.fetch(endpoint("GET", "/text"))).resolves.toBe("123")
+  })
+
+  test("leaves no timer and no listener behind", async ({ clock: _ }) => {
+    const client = createClient({ baseURL, transport: async () => Response.json("data") })
+    const { signal } = new AbortController()
+    await client.fetch(addTodo, { body: { title: "Read" } }, { signal })
+    expect(vi.getTimerCount()).toBe(0)
+    expect(getEventListeners(signal, "abort")).toEqual([])
   })
 })
 
@@ -91,7 +112,9 @@ describe("errors", () => {
 
   test("no answer throws NetworkError", async ({ client, server }) => {
     server.use(http.get(`${baseURL}/todos`, () => HttpResponse.error()))
-    await expect(client.fetch(listTodos)).rejects.toBeInstanceOf(NetworkError)
+    const error = await client.fetch(listTodos).catch((error) => error)
+    expect(error).toBeInstanceOf(NetworkError)
+    expect(error.message).toBe("GET /todos got no answer.")
   })
 
   test("a slow answer throws TimeoutError after 30 seconds", async ({ client, server, clock }) => {
@@ -101,7 +124,9 @@ describe("errors", () => {
     await clock.tick(29_999)
     await expect(Promise.race([result, "still waiting"])).resolves.toBe("still waiting")
     await clock.tick(1)
-    await expect(result).resolves.toBeInstanceOf(TimeoutError)
+    const error = await result
+    expect(error).toBeInstanceOf(TimeoutError)
+    expect((error as Error).message).toBe("GET /todos took longer than 30000 ms.")
   })
 
   test("the timeout also covers a body that gets stuck", async () => {
@@ -143,6 +168,21 @@ describe("errors", () => {
     await expect(client.fetch(addTodo, { body: { title: "x" } }, { signal })).rejects.toMatchObject({
       name: "AbortError",
     })
+    expect(sent).toEqual([])
+  })
+
+  test("a call that is cancelled while a plugin works sends nothing", async ({ sent }) => {
+    const controller = new AbortController()
+    const slow: Plugin = {
+      name: "slow",
+      async handle(request, next) {
+        controller.abort()
+        return next(request)
+      },
+    }
+    const client = createClient({ baseURL, plugins: [slow] })
+    const saving = client.fetch(addTodo, { body: { title: "x" } }, { signal: controller.signal })
+    await expect(saving).rejects.toMatchObject({ name: "AbortError" })
     expect(sent).toEqual([])
   })
 })

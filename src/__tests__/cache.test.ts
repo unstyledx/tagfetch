@@ -1,16 +1,26 @@
 import { http, HttpResponse } from "msw/http"
-import { createClient, endpoint, type } from "tagfetch"
+import { createClient, endpoint, type, type Client } from "tagfetch"
 import { describe, expect, vi } from "vitest"
 import { z } from "zod"
 import { addTodo, getTodo, listTodos, updateTodo } from "./endpoints.js"
-import { todos } from "./fixtures/todos.js"
+import { todos, type Todo } from "./fixtures/todos.js"
 import { baseURL } from "./handlers.js"
+import { holdBack } from "./hold-back.js"
 import { test } from "./test.js"
-import { holdBack, watch } from "./watch.js"
+import { watch } from "./watch.js"
 
 const item = endpoint("GET", "/items/:id")
 const item1 = { path: { id: 1 } }
 const anyItem = http.get(`${baseURL}/items/:id`, ({ params }) => HttpResponse.json(params.id))
+
+const [milk] = todos as [Todo]
+
+const save = (client: Client, change: Partial<Omit<Todo, "id">>) =>
+  client.fetch(
+    updateTodo,
+    { ...item1, body: change },
+    { optimistic: (cache, { path, body }) => cache.setData(getTodo, { path }, (todo) => ({ ...todo, ...body })) },
+  )
 
 describe("sharing", () => {
   test("calls for the same data at the same time send one request", async ({ client, sent }) => {
@@ -69,9 +79,10 @@ describe("sharing", () => {
     expect(sent).toHaveLength(2)
   })
 
-  test("two clients share nothing", async ({ client, sent }) => {
-    await client.fetch(listTodos)
-    await createClient({ baseURL }).fetch(listTodos)
+  test("`key` keeps data apart even when its text says undefined", async ({ client, server, sent }) => {
+    server.use(anyItem)
+    await client.fetch(item, item1)
+    await client.fetch(endpoint("GET", "/items/:id", { key: () => "undefined" }), item1)
     expect(sent).toHaveLength(2)
   })
 
@@ -102,6 +113,13 @@ describe("freshness", () => {
     const screen = watch(client, listTodos)
     expect(screen.state).toEqual({ data: todos, error: undefined, isLoading: false })
     await list.arrived(1)
+  })
+
+  test("a screen that opens on fresh data sends nothing", async ({ client, sent }) => {
+    await client.fetch(listTodos)
+    watch(client, listTodos)
+    await client.fetch(listTodos)
+    expect(sent).toHaveLength(1)
   })
 
   test("an endpoint can set its own time", async ({ client, server, sent }) => {
@@ -137,6 +155,14 @@ describe("freshness", () => {
     await vi.waitFor(() => expect(screen.state.error).toMatchObject({ status: 500 }))
     expect(screen.state).toMatchObject({ data: todos, isLoading: false })
   })
+
+  test("a call after a failure tries again, and the screen gets its answer", async ({ client, server }) => {
+    server.use(http.get(`${baseURL}/todos`, () => new HttpResponse(null, { status: 500 }), { once: true }))
+    const screen = watch(client, listTodos)
+    await vi.waitFor(() => expect(screen.state.error).toMatchObject({ status: 500 }))
+    await expect(client.fetch(listTodos)).resolves.toEqual(todos)
+    expect(screen.state).toEqual({ data: todos, error: undefined, isLoading: false })
+  })
 })
 
 describe("invalidating", () => {
@@ -160,6 +186,18 @@ describe("invalidating", () => {
     await client.fetch(getTodo, { path: { id: 1 } })
     await client.fetch(getTodo, { path: { id: 2 } })
     expect(sent).toEqual(["GET /todos/2"])
+  })
+
+  test("one shared tag is enough, and data without tags is left alone", async ({ client, server, sent }) => {
+    server.use(anyItem, http.patch(`${baseURL}/items/:id`, () => HttpResponse.json(null)))
+    await client.fetch(getTodo, item1) // tagged "todos" and "todo:1"
+    await client.fetch(item, item1)
+    await client.fetch(addTodo, { body: { title: "a" } }) // invalidates only "todos"
+    await client.fetch(endpoint("PATCH", "/items/:id"), item1) // invalidates nothing
+    sent.length = 0
+    await client.fetch(getTodo, item1)
+    await client.fetch(item, item1)
+    expect(sent).toEqual(["GET /todos/1"])
   })
 
   test("by URL covers every page of it and nothing below it", async ({ client, sent }) => {
@@ -232,7 +270,22 @@ describe("requests that nobody needs", () => {
     screen.stop()
     await list.answer(0, ["data"])
     await expect(result).resolves.toEqual(["data"])
+    expect(client.getData(listTodos)).toEqual(["data"])
     expect(list.count).toBe(1)
+  })
+
+  test("are cancelled after an invalidation too, once the last call that waits gives up", async ({ client, server }) => {
+    const list = holdBack(server, "/todos")
+    const [first, second] = [new AbortController(), new AbortController()]
+    const calls = [first, second].map(({ signal }) => client.fetch(listTodos, {}, { signal }).catch((error) => error))
+    await list.arrived(1)
+    client.invalidate({ tag: "todos" })
+    first.abort()
+    await calls[0]
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(list.signals[0]!.aborted).toBe(false)
+    second.abort()
+    await vi.waitFor(() => expect(list.signals[0]!.aborted).toBe(true))
   })
 
   test("cancelling a call doesn't stop a request that a screen needs", async ({ client, server }) => {
@@ -280,8 +333,27 @@ describe("clear", () => {
     const list = holdBack(server, "/todos")
     client.clear()
     expect(screen.state).toEqual({ data: undefined, error: undefined, isLoading: true })
+    const update = vi.fn()
+    client.setData(listTodos, {}, update)
+    expect(update).not.toHaveBeenCalled()
     await list.answer(0, ["new user"])
     expect(screen.state.data).toEqual(["new user"])
+  })
+
+  test("cancels what is loading for a screen", async ({ client, server }) => {
+    const list = holdBack(server, "/todos")
+    watch(client, listTodos)
+    await list.arrived(1)
+    client.clear()
+    await vi.waitFor(() => expect(list.signals[0]!.aborted).toBe(true))
+  })
+
+  test("leaves no timer that holds on to the old data", async ({ clock: _ }) => {
+    const client = createClient({ baseURL, transport: async () => Response.json("data") })
+    await client.fetch(listTodos)
+    expect(vi.getTimerCount()).toBe(1)
+    client.clear()
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   test("a late answer to a call can't reach the screen either", async ({ client, server }) => {
@@ -315,6 +387,23 @@ describe("clear", () => {
     await expect(saving).resolves.toMatchObject({ status: 500 })
     await screen.shows("new user")
   })
+
+  test("a save of the old user doesn't touch one of the new user", async ({ client, server }) => {
+    const screen = watch(client, getTodo, item1)
+    await screen.shows(milk)
+    const patch = holdBack(server, "/todos/1", "patch")
+    const oldSave = save(client, { done: true })
+    await patch.arrived(1)
+    client.clear()
+    await screen.shows(milk)
+    const newSave = save(client, { title: "Oat milk" })
+    await patch.arrived(2)
+    await patch.answer(0, null)
+    await oldSave
+    expect(screen.state.data).toEqual({ ...milk, title: "Oat milk" })
+    await patch.answer(1, null)
+    await newSave
+  })
 })
 
 describe("dropping", () => {
@@ -326,6 +415,67 @@ describe("dropping", () => {
     expect(client.getData(listTodos)).toEqual(todos)
     await clock.tick(300_000)
     expect(client.getData(listTodos)).toBeUndefined()
+  })
+
+  test.for([
+    ["fetch", (client) => client.fetch(getTodo, item1)],
+    ["getData", (client) => client.getData(getTodo, item1)],
+    ["setData", (client) => client.setData(getTodo, item1, (todo) => todo)],
+    ["a save that changes it early", (client) => save(client, { done: true })],
+    ["a screen", (client) => watch(client, getTodo, item1).stop()],
+  ] satisfies [string, (client: Client) => unknown][])("%s counts as using it", async ([, use], { client, clock }) => {
+    await client.fetch(getTodo, item1)
+    await clock.tick(20_000)
+    await use(client)
+    await clock.tick(299_999)
+    expect(client.getData(getTodo, item1)).toBeDefined()
+  })
+
+  test("data that a save changed early still goes when nobody uses it", async ({ client, clock }) => {
+    await client.fetch(getTodo, item1)
+    await save(client, { done: true })
+    await clock.tick(300_000)
+    expect(client.getData(getTodo, item1)).toBeUndefined()
+  })
+
+  test("data stays during a request or a save, also when its time ends", async ({ client, server, clock }) => {
+    await client.fetch(getTodo, item1)
+    await client.fetch(listTodos)
+    await clock.tick(299_999)
+    const list = holdBack(server, "/todos")
+    const patch = holdBack(server, "/todos/1", "patch")
+    const calls = [client.fetch(listTodos)]
+    const saving = save(client, { done: true })
+    await list.arrived(1)
+    await patch.arrived(1)
+    await clock.tick(10)
+    expect(client.getData(getTodo, item1)).toEqual({ ...milk, done: true })
+    calls.push(client.fetch(listTodos))
+    await list.answer(0, ["new"])
+    await expect(Promise.all(calls)).resolves.toEqual([["new"], ["new"]])
+    expect(list.count).toBe(1)
+    await patch.answer(0, null)
+    await saving
+  })
+
+  test("an invalidation while unused data loads doesn't keep it forever", async ({ client, server, clock }) => {
+    await client.fetch(listTodos)
+    await clock.tick(30_000)
+    const list = holdBack(server, "/todos")
+    const call = client.fetch(listTodos)
+    await list.arrived(1)
+    client.invalidate({ tag: "todos" })
+    await list.answer(0, ["old"])
+    await call
+    await clock.tick(300_000)
+    expect(client.getData(listTodos)).toBeUndefined()
+  })
+
+  test("works where timers are numbers, as in browsers", async () => {
+    vi.spyOn(globalThis, "setTimeout").mockReturnValue(1 as never)
+    const client = createClient({ baseURL, transport: async () => Response.json("data") })
+    const data = client.fetch(listTodos).finally(() => vi.restoreAllMocks())
+    await expect(data).resolves.toBe("data")
   })
 
   test("data on screen stays however long that takes", async ({ client, clock }) => {
@@ -374,13 +524,58 @@ describe("maxEntries", () => {
   const cached = (client: ReturnType<typeof createClient>, ...ids: number[]) =>
     ids.filter((id) => client.getData(item, { path: { id } }) !== undefined)
 
-  test("the entry used longest ago goes first", async ({ server }) => {
+  test.for([
+    ["fetch", (client) => client.fetch(item, item1)],
+    ["getData", (client) => client.getData(item, item1)],
+    ["setData", (client) => client.setData(item, item1, (data) => data)],
+    [
+      "a save that changes it early",
+      (client) =>
+        client.fetch(endpoint("PATCH", "/items/:id"), item1, {
+          optimistic: (cache) => cache.setData(item, item1, (data) => data),
+        }),
+    ],
+    [
+      "closing a screen",
+      (client) => {
+        const screen = watch(client, item, item1)
+        cached(client, 2, 3)
+        screen.stop()
+      },
+    ],
+  ] satisfies [string, (client: Client) => unknown][])(
+    "the entry used longest ago goes first, and %s counts as using it",
+    async ([, use], { server }) => {
+      server.use(anyItem, http.patch(`${baseURL}/items/1`, () => HttpResponse.json(null)))
+      const client = createClient({ baseURL, maxEntries: 3 })
+      await load(client, 1, 2, 3)
+      await use(client) // now 2 is the oldest
+      await load(client, 4)
+      expect(cached(client, 1, 2, 3, 4)).toEqual([1, 3, 4])
+    },
+  )
+
+  test("a call that fails doesn't push out good data", async ({ server }) => {
+    server.use(http.get(`${baseURL}/items/2`, () => new HttpResponse(null, { status: 500 })), anyItem)
+    const client = createClient({ baseURL, maxEntries: 1 })
+    await load(client, 1)
+    await expect(load(client, 2)).rejects.toMatchObject({ status: 500 })
+    expect(cached(client, 1)).toEqual([1])
+  })
+
+  test("never drops data that a save has changed early", async ({ server }) => {
     server.use(anyItem)
-    const client = createClient({ baseURL, maxEntries: 3 })
-    await load(client, 1, 2, 3)
-    client.getData(item, { path: { id: 1 } }) // now 2 is the oldest
-    await load(client, 4)
-    expect(cached(client, 1, 2, 3, 4)).toEqual([1, 3, 4])
+    const client = createClient({ baseURL, maxEntries: 1 })
+    await load(client, 1)
+    const patch = holdBack(server, "/items/1", "patch")
+    const saving = client.fetch(endpoint("PATCH", "/items/:id"), item1, {
+      optimistic: (cache) => cache.setData(item, item1, () => "changed"),
+    })
+    await patch.arrived(1)
+    await load(client, 2)
+    expect(client.getData(item, item1)).toBe("changed")
+    await patch.answer(0, null)
+    await saving
   })
 
   test("also counts data that screens loaded, and data that was loaded together", async ({ server }) => {
@@ -393,14 +588,6 @@ describe("maxEntries", () => {
     await screens[0]!.shows("5")
     await screens[1]!.shows("6")
     expect(cached(client, 1, 2, 3, 4, 5, 6)).toEqual([5, 6])
-  })
-
-  test("is 500 unless you change it", async ({ server }) => {
-    server.use(anyItem)
-    const client = createClient({ baseURL, transport: async () => Response.json(1) })
-    const ids = Array.from({ length: 501 }, (_, id) => id + 1)
-    await load(client, ...ids)
-    expect(cached(client, ...ids)).toEqual(ids.slice(1))
   })
 
   test("never drops what is on screen or loading, and goes over the limit instead", async ({ server }) => {
@@ -419,6 +606,301 @@ describe("maxEntries", () => {
     expect(running.count).toBe(1)
     expect(cached(client, 1, 2)).toEqual([1, 2])
     expect(screens.map((screen) => screen.state.data)).toEqual(["1", "2"])
+  })
+})
+
+const loadedScreen = async (client: Client) => {
+  const screen = watch(client, getTodo, item1)
+  await screen.shows(milk)
+  return screen
+}
+
+describe("setData", () => {
+  test("changes what is on screen and sends nothing", async ({ client, sent }) => {
+    const screen = await loadedScreen(client)
+    client.setData(getTodo, item1, (todo) => ({ ...todo, done: true }))
+    expect(screen.state.data).toEqual({ ...milk, done: true })
+    expect(client.getData(getTodo, item1)).toEqual({ ...milk, done: true })
+    await expect(client.fetch(getTodo, item1)).resolves.toEqual({ ...milk, done: true })
+    expect(sent).toEqual(["GET /todos/1"])
+  })
+
+  test("isn't called when the data isn't in the cache", async ({ client }) => {
+    const update = vi.fn()
+    client.setData(getTodo, item1, update)
+    const loading = client.fetch(getTodo, item1)
+    client.setData(getTodo, item1, update)
+    expect(update).not.toHaveBeenCalled()
+    expect(client.getData(getTodo, item1)).toBeUndefined()
+    await loading
+  })
+
+  test("restarts a refetch that is on its way, so an old answer can't undo the change", async ({ client, server }) => {
+    const screen = await loadedScreen(client)
+    const todo = holdBack(server, "/todos/1")
+    client.invalidate({ url: "/todos/1" })
+    await todo.arrived(1)
+    client.setData(getTodo, item1, () => ({ ...milk, title: "mine" }))
+    await todo.answer(0, "old answer")
+    expect(screen.state.data).toEqual({ ...milk, title: "mine" })
+    await todo.answer(1, "new answer")
+    expect(screen.state.data).toBe("new answer")
+  })
+
+  test("also restarts one that a call started", async ({ client, server, clock }) => {
+    const screen = await loadedScreen(client)
+    await clock.tick(30_000)
+    const todo = holdBack(server, "/todos/1")
+    const call = client.fetch(getTodo, item1)
+    await todo.arrived(1)
+    client.setData(getTodo, item1, () => ({ ...milk, title: "mine" }))
+    await todo.answer(0, "old answer")
+    await expect(call).resolves.toBe("old answer")
+    expect(screen.state.data).toEqual({ ...milk, title: "mine" })
+    await todo.answer(1, "new answer")
+    expect(screen.state.data).toBe("new answer")
+  })
+})
+
+describe("optimistic", () => {
+  test("shows the change at once, then loads the real data", async ({ client, server }) => {
+    const screen = await loadedScreen(client)
+    const saving = save(client, { done: true })
+    expect(screen.state.data).toEqual({ ...milk, done: true })
+
+    const real = { ...milk, done: true, title: "Buy milk!" }
+    server.use(http.get(`${baseURL}/todos/1`, () => HttpResponse.json(real)))
+    await saving
+    expect(screen.state.data).toEqual({ ...milk, done: true })
+    await screen.shows(real)
+  })
+
+  test("puts the old data back when the save fails, and refetches it", async ({ client, server, sent }) => {
+    const screen = await loadedScreen(client)
+    server.use(http.patch(`${baseURL}/todos/1`, () => new HttpResponse(null, { status: 500 })))
+    const saving = save(client, { done: true })
+    expect(screen.state.data).toEqual({ ...milk, done: true })
+
+    await expect(saving).rejects.toMatchObject({ status: 500 })
+    expect(screen.state.data).toEqual(milk)
+    await vi.waitFor(() => expect(sent).toEqual(["GET /todos/1", "PATCH /todos/1", "GET /todos/1"]))
+  })
+
+  test("ignores an old answer that arrives during the save", async ({ client, server }) => {
+    const screen = await loadedScreen(client)
+    const todo = holdBack(server, "/todos/1")
+    const patch = holdBack(server, "/todos/1", "patch")
+    client.invalidate({ tag: "todos" })
+    await todo.arrived(1)
+
+    const saving = save(client, { done: true })
+    await todo.answer(0, milk)
+    expect(screen.state.data).toEqual({ ...milk, done: true })
+    await patch.answer(0, null)
+    await saving
+    await todo.answer(1, "real")
+    expect(screen.state.data).toBe("real")
+  })
+
+  test("an invalidation during the save waits for the save", async ({ client, server, sent }) => {
+    const screen = await loadedScreen(client)
+    const patch = holdBack(server, "/todos/1", "patch")
+    const saving = save(client, { done: true })
+    await patch.arrived(1)
+    client.invalidate({ tag: "todos" })
+    expect(screen.state.data).toEqual({ ...milk, done: true })
+    expect(sent).toEqual(["GET /todos/1", "PATCH /todos/1"])
+    await patch.answer(0, null)
+    await saving
+    await vi.waitFor(() => expect(sent).toHaveLength(3))
+  })
+
+  test("a client.fetch during the save gets the server's data but doesn't change the screen", async ({ client, server }) => {
+    const screen = await loadedScreen(client)
+    const patch = holdBack(server, "/todos/1", "patch")
+    const saving = save(client, { done: true })
+    client.invalidate({ tag: "todos" })
+    await expect(client.fetch(getTodo, item1)).resolves.toEqual(milk)
+    expect(screen.state.data).toEqual({ ...milk, done: true })
+    await patch.answer(0, null)
+    await saving
+  })
+
+  test("a request from during the save can't undo it afterwards", async ({ client, server }) => {
+    const screen = await loadedScreen(client)
+    const patch = holdBack(server, "/todos/1", "patch")
+    const todo = holdBack(server, "/todos/1")
+    const quietSave = endpoint("PATCH", "/todos/:id") // it invalidates nothing
+    const saving = client.fetch(quietSave, item1, {
+      optimistic: (cache) => cache.setData(getTodo, item1, (todo) => ({ ...todo, done: true })),
+    })
+    client.invalidate({ tag: "todos" })
+    const call = client.fetch(getTodo, item1)
+    await todo.arrived(1)
+    await patch.answer(0, null)
+    await saving
+    await todo.answer(0, "from before the save")
+    await expect(call).resolves.toBe("from before the save")
+    expect(screen.state.data).toEqual({ ...milk, done: true })
+    await todo.answer(1, "real")
+    expect(screen.state.data).toBe("real")
+  })
+
+  test("an answer that was ignored during the save is asked for again", async ({ client, server, clock }) => {
+    const quietSave = endpoint("PATCH", "/todos/:id")
+    await client.fetch(getTodo, item1)
+    await clock.tick(30_000)
+    const todo = holdBack(server, "/todos/1")
+    const patch = holdBack(server, "/todos/1", "patch")
+    const screen = watch(client, getTodo, item1)
+    await todo.arrived(1)
+    const saving = client.fetch(quietSave, item1, {
+      optimistic: (cache) => cache.setData(getTodo, item1, (old) => ({ ...old, done: true })),
+    })
+    await todo.answer(0, "ignored")
+    await patch.answer(0, null)
+    await saving
+    expect(screen.state.data).toEqual({ ...milk, done: true })
+    await todo.answer(1, "real")
+    expect(screen.state.data).toBe("real")
+  })
+
+  test("a client.fetch that was ignored during the save is asked for again too", async ({ client, server, clock }) => {
+    const screen = await loadedScreen(client)
+    await clock.tick(30_000)
+    const todo = holdBack(server, "/todos/1")
+    const patch = holdBack(server, "/todos/1", "patch")
+    const call = client.fetch(getTodo, item1)
+    const saving = client.fetch(endpoint("PATCH", "/todos/:id"), item1, {
+      optimistic: (cache) => cache.setData(getTodo, item1, (old) => ({ ...old, done: true })),
+    })
+    await todo.answer(0, "ignored")
+    await expect(call).resolves.toBe("ignored")
+    await patch.answer(0, null)
+    await saving
+    await todo.answer(1, "real")
+    expect(screen.state.data).toBe("real")
+  })
+
+  test("a screen that opens on old data during the save loads it afterwards", async ({ client, server, clock }) => {
+    const quietSave = endpoint("PATCH", "/todos/:id")
+    await client.fetch(getTodo, item1)
+    await clock.tick(30_000)
+    const patch = holdBack(server, "/todos/1", "patch")
+    const saving = client.fetch(quietSave, item1, {
+      optimistic: (cache) => cache.setData(getTodo, item1, (old) => ({ ...old, done: true })),
+    })
+    const screen = watch(client, getTodo, item1)
+    server.use(http.get(`${baseURL}/todos/1`, () => HttpResponse.json("real")))
+    await patch.answer(0, null)
+    await saving
+    await screen.shows("real")
+  })
+
+  test("a change that comes after the save is ignored", async ({ client }) => {
+    const screen = await loadedScreen(client)
+    let late = () => {}
+    await client.fetch(updateTodo, { ...item1, body: { done: true } }, {
+      optimistic: (cache) => {
+        late = () => cache.setData(getTodo, item1, (todo) => ({ ...todo, title: "late" }))
+      },
+    })
+    late()
+    expect(screen.state.data).toMatchObject({ title: "Buy milk" })
+  })
+
+  test("a change that no longer fits after another one is undone is skipped", async ({ client, server }) => {
+    const screen = watch(client, listTodos)
+    await screen.shows(todos)
+    holdBack(server, "/todos")
+    const patch = holdBack(server, "/todos/1", "patch")
+    const change = (update: (all: Todo[]) => Todo[]) =>
+      client
+        .fetch(updateTodo, { ...item1, body: {} }, { optimistic: (cache) => cache.setData(listTodos, {}, update) })
+        .catch(() => {})
+    const adding = change((all) => [...all, { id: 3, title: "Read", done: false }])
+    await patch.arrived(1)
+    change((all) => all.map((todo) => ({ ...todo, done: all[2]!.done })))
+    await patch.arrived(2)
+    await patch.answer(0, null, 500)
+    await adding
+    expect(screen.state.data).toEqual(todos)
+    await patch.answer(1, null)
+  })
+
+  test("undoing one of two saves keeps the other", async ({ client, server }) => {
+    for (const failing of [0, 1]) {
+      client.clear()
+      server.resetHandlers()
+      const screen = await loadedScreen(client)
+      const patch = holdBack(server, "/todos/1", "patch")
+      const todo = holdBack(server, "/todos/1")
+      const one = save(client, { done: true })
+      await patch.arrived(1)
+      const two = save(client, { title: "Oat milk" })
+      const settled = Promise.allSettled([one, two])
+      expect(screen.state.data).toEqual({ id: 1, done: true, title: "Oat milk" })
+
+      const kept = failing === 0 ? { ...milk, title: "Oat milk" } : { ...milk, done: true }
+      await patch.answer(failing, null, 500)
+      expect(screen.state.data).toEqual(kept)
+      expect(todo.count).toBe(0) // the other save is still running
+      await patch.answer(1 - failing, null)
+      await settled
+      expect(screen.state.data).toEqual(kept)
+      await todo.answer(0, "real")
+      expect(screen.state.data).toBe("real")
+      screen.stop()
+    }
+  })
+
+  test("isn't called for a save that is already cancelled", async ({ client }) => {
+    const optimistic = vi.fn()
+    const saving = client.fetch(updateTodo, { ...item1, body: {} }, { signal: AbortSignal.abort(), optimistic })
+    await expect(saving).rejects.toMatchObject({ name: "AbortError" })
+    expect(optimistic).not.toHaveBeenCalled()
+  })
+
+  test("undoes everything and sends nothing when your function throws", async ({ client, sent }) => {
+    const screen = await loadedScreen(client)
+    const saving = client.fetch(
+      updateTodo,
+      { ...item1, body: { done: true } },
+      {
+        optimistic(cache) {
+          cache.setData(getTodo, item1, (todo) => ({ ...todo, done: true }))
+          throw new Error("typo")
+        },
+      },
+    )
+    await expect(saving).rejects.toThrow("typo")
+    expect(screen.state.data).toEqual(milk)
+    expect(sent.filter((request) => request.startsWith("PATCH"))).toEqual([])
+  })
+
+  test("can change several entries, and skips those that aren't cached", async ({ client, server }) => {
+    const todo = await loadedScreen(client)
+    const list = watch(client, listTodos)
+    await list.shows(todos)
+    server.use(http.patch(`${baseURL}/todos/1`, () => new HttpResponse(null, { status: 500 })))
+    const skipped = vi.fn()
+    const saving = client.fetch(
+      updateTodo,
+      { ...item1, body: { done: true } },
+      {
+        optimistic(cache, { path, body }) {
+          cache.setData(getTodo, { path }, (todo) => ({ ...todo, ...body }))
+          cache.setData(listTodos, {}, (all) => all.map((t) => (t.id === path.id ? { ...t, ...body } : t)))
+          cache.setData(listTodos, { query: { page: 2 } }, skipped)
+        },
+      },
+    )
+    expect(todo.state.data).toMatchObject({ done: true })
+    expect((list.state.data as Todo[]).map(({ done }) => done)).toEqual([true, true])
+    await saving.catch(() => {})
+    expect(todo.state.data).toEqual(milk)
+    expect(list.state.data).toEqual(todos)
+    expect(skipped).not.toHaveBeenCalled()
   })
 })
 

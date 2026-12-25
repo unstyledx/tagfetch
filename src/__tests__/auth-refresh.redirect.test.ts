@@ -1,15 +1,9 @@
 import { createServer, type IncomingHttpHeaders } from "node:http"
 import type { AddressInfo } from "node:net"
 import { createClient } from "tagfetch"
-import { authRefresh, type AuthRefreshOptions } from "tagfetch/auth-refresh"
+import { authRefresh } from "tagfetch/auth-refresh"
 import { expect, test as base } from "vitest"
 import { listTodos } from "./endpoints.js"
-
-// Real servers, because a fake can't show which headers fetch keeps on a redirect.
-interface Fixtures {
-  otherSite: { url: string; received: IncomingHttpHeaders[] }
-  api: { url: string }
-}
 
 function listen(server: ReturnType<typeof createServer>): Promise<string> {
   return new Promise((resolve) => {
@@ -17,7 +11,11 @@ function listen(server: ReturnType<typeof createServer>): Promise<string> {
   })
 }
 
-const test = base.extend<Fixtures>({
+// Real servers, because a fake can't show which headers fetch keeps on a redirect.
+const test = base.extend<{
+  otherSite: { url: string; received: IncomingHttpHeaders[] }
+  api: { url: string }
+}>({
   otherSite: async ({}, use) => {
     const received: IncomingHttpHeaders[] = []
     const server = createServer((request, response) => {
@@ -38,7 +36,7 @@ const test = base.extend<Fixtures>({
   },
 })
 
-const connect = (baseURL: string, headers?: AuthRefreshOptions["headers"]) =>
+const connect = (baseURL: string, headers?: Parameters<typeof authRefresh>[0]["headers"]) =>
   createClient({
     baseURL,
     plugins: [authRefresh({ getToken: () => "secret", refresh: () => null, ...(headers && { headers }) })],

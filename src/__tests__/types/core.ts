@@ -1,11 +1,22 @@
-import { createClient, endpoint, type, type Plugin, type Schema } from "tagfetch"
+import {
+  createClient,
+  endpoint,
+  type,
+  type HttpError,
+  type Issue,
+  type Plugin,
+  type Schema,
+  type TagfetchRequest,
+  type ValidationError,
+} from "tagfetch"
 import { authRefresh } from "tagfetch/auth-refresh"
 import { retry } from "tagfetch/retry"
 
-type Same<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false
-declare function same<A, B>(_: Same<A, B>): void
+export declare function same<A, B>(
+  _: (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false,
+): void
 
-interface Todo {
+type Todo = {
   id: number
   title: string
 }
@@ -16,6 +27,10 @@ const getTodo = endpoint("GET", "/todos/:id", {
   tags: ({ path }) => {
     same<typeof path, { id: string | number }>(true)
     return [`todo:${path.id}`]
+  },
+  key: ({ path }) => {
+    same<typeof path, { id: string | number }>(true)
+    return ""
   },
 })
 const getNote = endpoint("GET", "/todos/:id/notes/:noteId")
@@ -33,7 +48,18 @@ export async function calls() {
     keepFor: 0,
     timeout: 1,
     maxEntries: 1,
-    plugins: [authRefresh({ getToken: () => null, refresh: async () => null }), retry({ methods: ["GET", "PUT"] })],
+    plugins: [
+      authRefresh({ getToken: () => null, refresh: async () => null }),
+      authRefresh({
+        getToken: async () => null,
+        refresh: () => null,
+        headers: (token) => {
+          same<typeof token, string>(true)
+          return { "X-Token": token }
+        },
+      }),
+      retry({ methods: ["GET", "PUT"] }),
+    ],
   })
 
   same<Awaited<ReturnType<typeof one>>, Todo>(true)
@@ -64,6 +90,12 @@ export async function calls() {
   await client.fetch(addTodo, { body: { title: 1 } })
   // @ts-expect-error a GET has no body
   await client.fetch(listTodos, { body: {} })
+  const withBody = { query: { page: 1 }, body: {} }
+  // @ts-expect-error also when the input isn't written in place
+  await client.fetch(listTodos, withBody)
+  const withQuery = { path: { id: 5 }, query: { page: 1 } }
+  // @ts-expect-error this endpoint has no query
+  await client.fetch(getTodo, withQuery)
   // @ts-expect-error a GET has no body
   endpoint("GET", "/a", { body: type<string>() })
   // @ts-expect-error a GET changes nothing, so it has nothing to invalidate
@@ -81,8 +113,12 @@ export async function calls() {
   client.setData(getTodo, { path: { id: 5 } }, (todo) => ({ ...todo, title: "b" }))
   // @ts-expect-error the title is missing
   client.setData(getTodo, { path: { id: 5 } }, () => ({ id: 5 }))
+  // @ts-expect-error the name is wrong
+  client.setData(getTodo, { path: { ID: 5 } }, (todo) => todo)
   // @ts-expect-error saves aren't cached
   client.getData(addTodo, { body: { title: "a" } })
+  // @ts-expect-error saves aren't cached
+  client.setData(addTodo, { body: { title: "a" } }, (todo) => todo)
 
   const { signal } = new AbortController()
   await client.fetch(getTodo, { path: { id: 5 } }, { signal })
@@ -106,11 +142,32 @@ const event = endpoint("PUT", "/event", { body: dateSchema, response: dateSchema
 export const saveEvent = (client: ReturnType<typeof createClient>) => client.fetch(event, { body: "2027-01-01" })
 same<Awaited<ReturnType<typeof saveEvent>>, Date>(true)
 
+// Other libraries describe the same shape in their own types.
+declare const foreignSchema: {
+  "~standard": {
+    version: 1
+    vendor: "other"
+    validate: (value: unknown) => { value: Date } | { issues: { message: string; path?: { key: string }[] }[] }
+    types?: { input: string; output: Date }
+  }
+}
+const foreign = endpoint("PUT", "/event", { body: foreignSchema, response: foreignSchema })
+export const saveForeign = (client: ReturnType<typeof createClient>) => client.fetch(foreign, { body: "2027-01-01" })
+same<Awaited<ReturnType<typeof saveForeign>>, Date>(true)
+// @ts-expect-error the date is text
+export const wrongForeign = (client: ReturnType<typeof createClient>) => client.fetch(foreign, { body: 5 })
+
 export const logger: Plugin = {
   name: "logger",
   async handle(request, next) {
+    same<typeof request, TagfetchRequest>(true)
     const response = await next(request)
     same<typeof response, Response>(true)
     return response
   },
 }
+
+same<Pick<HttpError, "status" | "body">, { readonly status: number; readonly body: unknown }>(true)
+same<ValidationError["stage"], "request" | "response">(true)
+same<ValidationError["issues"], readonly Issue[]>(true)
+same<Issue, { readonly path: readonly PropertyKey[]; readonly message: string }>(true)

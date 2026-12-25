@@ -4,7 +4,7 @@ import { HttpError, NetworkError, TimeoutError, ValidationError } from "./errors
 import { check } from "./schema.js"
 import { buildURL, parseBaseURL } from "./url.js"
 
-export interface TagfetchRequest extends Omit<RequestInit, "method" | "headers" | "signal"> {
+export type TagfetchRequest = Omit<RequestInit, "method" | "headers" | "signal"> & {
   readonly url: string
   readonly method: string
   readonly headers: Headers
@@ -15,12 +15,12 @@ export interface TagfetchRequest extends Omit<RequestInit, "method" | "headers" 
 
 export type Next = (request: TagfetchRequest) => Promise<Response>
 
-export interface Plugin {
+export type Plugin = {
   readonly name: string
   handle(request: TagfetchRequest, next: Next): Promise<Response>
 }
 
-export interface RequestOptions {
+export type RequestOptions = {
   /** Address of the API, such as "https://api.example.com/v1". */
   baseURL: string
   /** Wrap every request, in this order. Default: none. */
@@ -33,7 +33,7 @@ export interface RequestOptions {
   timeout?: number
 }
 
-export interface RequestInput {
+export type RequestInput = {
   readonly path?: Readonly<Record<string, unknown>>
   readonly query?: Readonly<Record<string, unknown>>
   readonly body?: unknown
@@ -62,7 +62,7 @@ export function createSend(options: RequestOptions): Send {
 
     const controller = new AbortController()
     const cancel = () => controller.abort(caller.reason)
-    caller.addEventListener("abort", cancel, { once: true })
+    caller.addEventListener("abort", cancel)
     const timer = after(timeout, () => controller.abort())
     try {
       const answer = transport({ ...request, signal: controller.signal }).then(readFully)
@@ -101,7 +101,7 @@ export function createSend(options: RequestOptions): Send {
       signal,
       endpoint: name,
       baseURL,
-      ...(body !== undefined && { body: isForm ? body : JSON.stringify(body) }),
+      body: isForm ? body : JSON.stringify(body),
     }
 
     const response = await runPlugins(0, request, shapes.timeout ?? options.timeout ?? 30_000)

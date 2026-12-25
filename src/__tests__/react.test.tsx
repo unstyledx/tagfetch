@@ -7,8 +7,8 @@ import { afterEach, describe, expect, vi } from "vitest"
 import { addTodo, getTodo, listTodos, updateTodo } from "./endpoints.js"
 import { todos } from "./fixtures/todos.js"
 import { baseURL } from "./handlers.js"
+import { holdBack } from "./hold-back.js"
 import { test } from "./test.js"
-import { holdBack } from "./watch.js"
 
 afterEach(cleanup)
 

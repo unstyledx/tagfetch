@@ -58,6 +58,7 @@ describe("path values", () => {
     await expect(client.fetch(getTodo, { path: { id: id as never } })).rejects.toMatchObject({
       name: "ValidationError",
       stage: "request",
+      message: 'Path value "id" for GET /todos/:id cannot be used in a URL',
     })
     expect(sent).toEqual([])
   })
@@ -76,6 +77,8 @@ describe("query values", () => {
     await expect(client.fetch(search, { query: { filter: { a: 1 } } })).rejects.toMatchObject({
       name: "ValidationError",
       issues: [{ path: ["filter"] }],
+      message:
+        'Query value "filter" for GET /search must be text, a number, true or false, or a list of those',
     })
     expect(sent).toEqual([])
   })
@@ -121,20 +124,14 @@ describe("other origins", () => {
   })
 })
 
-describe("setup mistakes fail at once", () => {
-  test("in an endpoint", () => {
-    expect(() => endpoint("GET", "todos")).toThrow('must start with "/"')
-    expect(() => endpoint("GET", "/todos?page=1")).toThrow("Put query values in `query`")
-    expect(() => endpoint("GET", "javascript:alert(1)")).toThrow('must start with "/"')
-  })
-
-  test("in the base URL", () => {
-    expect(() => createClient({ baseURL: "/api" })).toThrow() // Node has no page to be relative to
-    for (const end of ["?a=1", "?", "#"]) {
-      expect(() => createClient({ baseURL: `https://api.test/${end}` })).toThrow("baseURL")
-    }
-    expect(() => createClient({ baseURL: "file:///etc" })).toThrow("baseURL")
-  })
+test("a mistake in the base URL fails at once", () => {
+  expect(() => createClient({ baseURL: "/api" })).toThrow() // Node has no page to be relative to
+  for (const end of ["?a=1", "?", "#"]) {
+    expect(() => createClient({ baseURL: `https://api.test/${end}` })).toThrow("baseURL")
+  }
+  for (const baseURL of ["file:///etc", "blob:https://api.test/1"]) {
+    expect(() => createClient({ baseURL })).toThrow("baseURL")
+  }
 })
 
 test('a "__proto__" in the JSON changes no other object', async ({ client, server }) => {

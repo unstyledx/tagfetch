@@ -8,8 +8,8 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react"
-import type { Cache } from "./cache.js"
-import type { Client, OptimisticUpdate } from "./client.js"
+import type { createCache } from "./cache.js"
+import type { Client, FetchOptions } from "./client.js"
 import type { Endpoint, InputArgs, WriteMethod } from "./endpoint.js"
 
 const ClientContext = createContext<Client | undefined>(undefined)
@@ -18,10 +18,10 @@ export function TagfetchProvider(props: { client: Client; children?: ReactNode }
   return createElement(ClientContext.Provider, { value: props.client }, props.children)
 }
 
-function useClient(): Client & Cache {
+function useClient() {
   const client = useContext(ClientContext)
   if (!client) throw new Error("useQuery and useMutation only work inside <TagfetchProvider client={client}>.")
-  return client as Client & Cache
+  return client as Client & ReturnType<typeof createCache>
 }
 
 export type QueryResult<Output> =
@@ -44,19 +44,10 @@ export function useQuery<Input, Output>(
   return useSyncExternalStore(subscribe, () => client.stateOf(key)) as QueryResult<Output>
 }
 
-export interface MutationResult<Input, Output> {
-  mutate: (...args: InputArgs<Input>) => Promise<Output>
-  isPending: boolean
-  error: Error | undefined
-}
-
 export function useMutation<M extends WriteMethod, Input, Output>(
   endpoint: Endpoint<M, Input, Output>,
-  options: {
-    /** Changes cached data before the server answers. Undone if the save fails. */
-    optimistic?: OptimisticUpdate<Input>
-  } = {},
-): MutationResult<Input, Output> {
+  options: Pick<FetchOptions<WriteMethod, Input>, "optimistic"> = {},
+) {
   const client = useClient()
   const lastCall = useRef(0)
   const [{ running, error }, setState] = useState<{ running: number; error?: Error }>({ running: 0 })

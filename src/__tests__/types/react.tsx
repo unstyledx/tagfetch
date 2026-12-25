@@ -1,7 +1,8 @@
 import { createClient, endpoint, type } from "tagfetch"
 import { TagfetchProvider, useMutation, useQuery } from "tagfetch/react"
+import { same } from "./core.js"
 
-interface Todo {
+type Todo = {
   id: number
   title: string
 }
@@ -13,18 +14,28 @@ const addTodo = endpoint("POST", "/todos", { body: type<{ title: string }>(), re
 export function Todos() {
   const todos = useQuery(listTodos, { query: { page: 1 } })
   const add = useMutation(addTodo, {
-    optimistic: (cache, { body }) => cache.setData(listTodos, {}, (all) => [...all, { id: 0, ...body }]),
+    optimistic: (cache, { body }) => {
+      same<typeof body, { title: string }>(true)
+      cache.setData(listTodos, {}, (all) => [...all, { id: 0, ...body }])
+    },
   })
 
   // @ts-expect-error the data may not be there yet
   todos.data.length
-  if (todos.isLoading) return <p>Loading</p>
-  if (todos.error) return <p>{todos.error.message}</p>
+  if (todos.isLoading) {
+    same<typeof todos.data, undefined>(true)
+    return <p>Loading</p>
+  }
+  if (todos.error) {
+    same<typeof todos.data, Todo[] | undefined>(true)
+    return <p>{todos.error.message}</p>
+  }
   return (
     <button
       disabled={add.isPending}
       onClick={async () => {
-        const added: Todo = await add.mutate({ body: { title: "Buy milk" } })
+        const added = await add.mutate({ body: { title: "Buy milk" } })
+        same<typeof added, Todo>(true)
         console.log(added)
       }}
     >

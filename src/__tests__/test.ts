@@ -3,14 +3,12 @@ import { createClient, type Client } from "tagfetch"
 import { expect, test as base, vi } from "vitest"
 import { baseURL, handlers } from "./handlers.js"
 
-interface Fixtures {
+export const test = base.extend<{
   server: SetupServer
   sent: string[]
   client: Client
   clock: { tick: (ms: number) => Promise<unknown> }
-}
-
-export const test = base.extend<Fixtures>({
+}>({
   sent: async ({}, use) => use([]),
 
   server: [

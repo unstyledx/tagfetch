@@ -3,86 +3,69 @@ import { assertPlainURL, type Endpoint } from "./endpoint.js"
 import type { RequestInput, Send } from "./request.js"
 import { buildURL, comparable, joinURL } from "./url.js"
 
-export interface CacheOptions {
-  baseURL: string
-  freshFor: number
-  keepFor: number
-  maxEntries: number
-}
-
-export type Update = (data: any) => unknown
+type Update = (data: any) => unknown
 type SetData = (endpoint: Endpoint, input: RequestInput, update: Update) => void
 export type Optimistic = (cache: { setData: SetData }, input: RequestInput) => void
 
-export interface EntryState {
+type EntryState = {
   readonly data: unknown
   readonly error: unknown
   readonly isLoading: boolean
 }
 
-interface Load {
+type Load = {
   readonly promise: Promise<unknown>
   readonly controller: AbortController
   waiting: number
 }
 
-interface Entry {
-  readonly key: string
-  readonly url: string
-  endpoint: Endpoint
-  input: RequestInput
-  tags: readonly string[]
-  state: EntryState
-  hasData: boolean
-  serverData: unknown
-  loadedAt: number
-  stale: boolean
-  changes: Update[]
-  load: Load | undefined
-  readonly listeners: Set<() => void>
-  dropTimer: ReturnType<typeof setTimeout> | undefined
-}
+type Entry = ReturnType<typeof newEntry>
 
 const loading: EntryState = { data: undefined, error: undefined, isLoading: true }
 
-export function createCache(send: Send, options: CacheOptions) {
+function newEntry(key: string, url: string | undefined, endpoint: Endpoint, input: RequestInput) {
+  return {
+    key,
+    url,
+    endpoint,
+    input,
+    tags: [] as readonly string[],
+    state: loading,
+    hasData: false,
+    serverData: undefined as unknown,
+    loadedAt: 0,
+    stale: false,
+    changes: [] as Update[],
+    load: undefined as Load | undefined,
+    listeners: new Set<() => void>(),
+    dropTimer: undefined as ReturnType<typeof setTimeout> | undefined,
+  }
+}
+
+export function createCache(
+  send: Send,
+  options: { baseURL: string; freshFor: number; keepFor: number; maxEntries: number },
+) {
   // In order of use: the first entry is the one used longest ago.
   const entries = new Map<string, Entry>()
 
-  function locate(endpoint: Endpoint, input: RequestInput): { key: string; url: string } {
-    const extra = endpoint.options.key?.(input)
-    let url = ""
-    let key: string
+  function locate(endpoint: Endpoint, input: RequestInput) {
+    let key: unknown
+    let url: string | undefined
     try {
       url = comparable(buildURL(options.baseURL, endpoint, input.path))
       key = buildURL(options.baseURL, endpoint, input.path, input.query).href
     } catch {
       // A schema can still turn these values into usable ones, such as a Date into text.
-      key = `${endpoint.url} ${JSON.stringify(input)}`
+      key = [endpoint.url, input]
     }
-    return { key: extra === undefined ? key : `${key} ${extra}`, url }
+    return { key: JSON.stringify([key, endpoint.options.key?.(input)]), url }
   }
 
   function open(endpoint: Endpoint, input: RequestInput): Entry {
     const { key, url } = locate(endpoint, input)
-    const entry: Entry = entries.get(key) ?? {
-      key,
-      url,
-      endpoint,
-      input,
-      tags: [],
-      state: loading,
-      hasData: false,
-      serverData: undefined,
-      loadedAt: 0,
-      stale: false,
-      changes: [],
-      load: undefined,
-      listeners: new Set(),
-      dropTimer: undefined,
-    }
+    const entry = entries.get(key) ?? newEntry(key, url, endpoint, input)
     entry.endpoint = endpoint
-    entry.input = input
     entry.tags = tagsOf(endpoint.options.tags, input)
     markUsed(entry)
     return entry
@@ -126,7 +109,6 @@ export function createCache(send: Send, options: CacheOptions) {
         if (entry.load !== started) return
         entry.load = undefined
         setState(entry, { data: entry.state.data, error, isLoading: false })
-        dropIfUnused(entry)
       },
     )
     return started
@@ -256,6 +238,7 @@ export function createCache(send: Send, options: CacheOptions) {
             const data = update(entry.state.data)
             entry.changes.push(update)
             changed.push({ entry, update })
+            clearTimeout(entry.dropTimer)
             markUsed(entry)
             setState(entry, { ...entry.state, data })
           },
@@ -336,8 +319,6 @@ export function createCache(send: Send, options: CacheOptions) {
     },
   }
 }
-
-export type Cache = ReturnType<typeof createCache>
 
 function tagsOf(tags: Endpoint["options"]["tags"], input: RequestInput): readonly string[] {
   return typeof tags === "function" ? tags(input) : (tags ?? [])

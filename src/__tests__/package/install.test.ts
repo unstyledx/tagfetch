@@ -24,6 +24,8 @@ afterAll(() => rmSync(app, { recursive: true, force: true }))
 test("the package holds the built files, the guide, the readme and the license, and nothing else", () => {
   const files = readdirSync(join(app, "node_modules/tagfetch")).filter((name) => name !== "node_modules")
   expect(files.sort()).toEqual(["AGENTS.md", "LICENSE", "README.md", "dist", "package.json"])
+  const built = readdirSync(join(app, "node_modules/tagfetch/dist"))
+  expect(built.filter((name) => !/^[a-z-]+\.(js|d\.ts)$/.test(name))).toEqual([])
 })
 
 test("it depends on no other package", () => {
