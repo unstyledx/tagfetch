@@ -1,0 +1,69 @@
+import { http, HttpResponse } from "msw/http"
+import { endpoint, ValidationError, type Schema } from "tagfetch"
+import { expect } from "vitest"
+import { z } from "zod"
+import { baseURL } from "./handlers.js"
+import { test } from "./test.js"
+
+const Todo = z.object({ id: z.number(), title: z.string(), done: z.boolean() })
+
+const getTodo = endpoint("GET", "/todos/:id", { response: Todo })
+const addTodo = endpoint("POST", "/todos", {
+  body: z.object({ title: z.string().min(1) }),
+  response: Todo,
+})
+
+test("a wrong body stops the request", async ({ client, sent }) => {
+  const error = await client.fetch(addTodo, { body: { title: "" } }).catch((error: ValidationError) => error)
+
+  expect(error).toBeInstanceOf(ValidationError)
+  expect(error).toMatchObject({ stage: "request", issues: [{ path: ["title"] }] })
+  expect((error as ValidationError).message).toMatch(/^The body of POST \/todos is not valid\. title: /)
+  expect(sent).toEqual([])
+})
+
+test("a wrong response throws and names the endpoint and field", async ({ client, server }) => {
+  server.use(http.get(`${baseURL}/todos/1`, () => HttpResponse.json({ id: "1", title: "a", done: true })))
+  const error = await client.fetch(getTodo, { path: { id: 1 } }).catch((error: ValidationError) => error)
+
+  expect(error).toBeInstanceOf(ValidationError)
+  expect(error).toMatchObject({ stage: "response", issues: [{ path: ["id"] }] })
+  expect((error as ValidationError).message).toMatch(/GET \/todos\/:id.*id: /)
+})
+
+test("broken JSON throws ValidationError", async ({ client, server }) => {
+  server.use(
+    http.get(`${baseURL}/todos/1`, () =>
+      new HttpResponse('{"id": 1', { headers: { "Content-Type": "application/json" } }),
+    ),
+  )
+  await expect(client.fetch(getTodo, { path: { id: 1 } })).rejects.toMatchObject({
+    name: "ValidationError",
+    stage: "response",
+    message: "The response is not valid JSON (GET /todos/:id).",
+  })
+})
+
+test("the caller gets what the schema returns, and the server gets it too", async ({ client, sent }) => {
+  const list = endpoint("GET", "/todos", {
+    query: z.object({ page: z.number().default(1) }),
+    response: z.array(Todo).transform((todos) => todos.length),
+  })
+  await expect(client.fetch(list, { query: {} })).resolves.toBe(2)
+  expect(sent).toEqual(["GET /todos?page=1"])
+})
+
+test("works with any library that follows Standard Schema, also when it checks later", async ({ client, sent }) => {
+  const never: Schema<string> = {
+    "~standard": {
+      version: 1,
+      vendor: "test",
+      validate: async () => ({ issues: [{ message: "always wrong", path: [{ key: "a" }, 0] }] }),
+    },
+  }
+  const save = endpoint("PUT", "/anything", { body: never })
+  await expect(client.fetch(save, { body: "x" })).rejects.toMatchObject({
+    issues: [{ path: ["a", 0], message: "always wrong" }],
+  })
+  expect(sent).toEqual([])
+})
