@@ -37,7 +37,9 @@ export const test = base.extend<Fixtures>({
   ],
 
   client: async ({}, use) => {
-    await use(createClient({ baseURL }))
+    const client = createClient({ baseURL })
+    await use(client)
+    client.clear()
   },
 
   clock: async ({}, use) => {
