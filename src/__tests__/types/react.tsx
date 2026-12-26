@@ -39,7 +39,7 @@ export function Todos() {
     <button
       disabled={add.isPending}
       onClick={async () => {
-        const added = await add.mutate({ body: { title: "Buy milk" } })
+        const added = await add.mutate({ body: { title: "Buy milk" } }, { headers: { "Idempotency-Key": "1" } })
         same<typeof added, Todo>(true)
         console.log(added)
       }}
@@ -61,6 +61,12 @@ export function Mistakes() {
   const found = () => useQuery(search, { body: "a" })
   // @ts-expect-error a POST with tags doesn't either
   useMutation(search)
+  // @ts-expect-error components share this data, so one of them can't choose the headers
+  useQuery(getTodo, { path: { id: 1 } }, { headers: { "X-A": "1" } })
+  // @ts-expect-error a header is text
+  useMutation(addTodo).mutate({ body: { title: "a" } }, { headers: { "X-A": 1 } })
+  // @ts-expect-error `optimistic` belongs to useMutation
+  useMutation(addTodo).mutate({ body: { title: "a" } }, { optimistic: () => {} })
   // @ts-expect-error the title is missing
   useMutation(addTodo).mutate({ body: {} })
   return null

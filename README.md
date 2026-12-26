@@ -321,7 +321,10 @@ Set headers on the client, on an endpoint or on one call:
 createClient({ baseURL, headers: () => ({ "Accept-Language": settings.language }) })
 endpoint("GET", "/report", { tags: ["report"], headers: { Accept: "text/csv" } })
 client.fetch(getReport, {}, { headers: { "X-Request-Id": id } })
+add.mutate({ body: { title } }, { headers: { "Idempotency-Key": id } })
 ```
+
+`useQuery` takes no headers, because several components can share its data.
 
 - **The same header twice:** the call wins over the endpoint, and the endpoint over the client. Plugins run last, so they win over all three.
 - **Functions:** on the client and on an endpoint, a function is read again for each call that goes to the server. A repeat, by `retry` or after a token refresh, sends the same values. A call takes fixed values.

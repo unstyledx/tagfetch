@@ -253,7 +253,7 @@ export const logger = (log: (line: string) => void = console.log): Plugin => ({
 | Load only when a value is known | Put `useQuery` in a child component, and render it once the value is there |
 | Load again by hand | `client.invalidate(["todos"])` |
 | Do something after a save | `await add.mutate({ body })` inside `try` |
-| Add a header | `headers` on the client, on the endpoint, or in the third argument of `client.fetch` |
+| Add a header | `headers` on the client, on the endpoint, in the third argument of `client.fetch` or in the second one of `mutate`. Never in `useQuery` |
 | Ask the server every time | `freshFor: 0` on the endpoint, and `keepFor: 0` to keep nothing either |
 | Send cookies to another domain | A plugin that passes `{ ...request, credentials: "include" }` to `next` |
 

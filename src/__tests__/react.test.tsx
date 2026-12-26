@@ -244,6 +244,26 @@ describe("useMutation", () => {
     expect(text()).toBe("Add")
   })
 
+  test("headers go with that one call, and win over the client's", async ({ server }) => {
+    const seen: (string | null)[] = []
+    server.use(
+      http.post(`${baseURL}/todos`, ({ request }) => {
+        seen.push(request.headers.get("X-Who"))
+        return HttpResponse.json({})
+      }),
+    )
+    let add!: { mutate: (input: { body: { title: string } }, options?: { headers?: Record<string, string> }) => unknown }
+    function Save() {
+      add = useMutation(addTodo)
+      return null
+    }
+    show(createClient({ baseURL, headers: { "X-Who": "client" } }), <Save />)
+    const input = { body: { title: "Read" } }
+    await act(async () => add.mutate(input, { headers: { "X-Who": "call" } }))
+    await act(async () => add.mutate(input))
+    expect(seen).toEqual(["call", "client"])
+  })
+
   test("mutate can be awaited", async ({ client, server }) => {
     const onDone = vi.fn()
     show(client, <Add onDone={onDone} />)
