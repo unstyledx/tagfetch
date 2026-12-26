@@ -1,0 +1,5 @@
+---
+"tagfetch": minor
+---
+
+First release
