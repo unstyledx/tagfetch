@@ -1,0 +1,99 @@
+import { abortable, after } from "./async.js"
+import { TimeoutError } from "./errors.js"
+import { httpError, type Plugin, type TagfetchRequest } from "./request.js"
+
+type Token = string | null | undefined
+
+const refreshTimeout = 30_000
+
+export function authRefresh(options: {
+  /** Returns the current token, or null when nobody is logged in. */
+  getToken: () => Token | Promise<Token>
+  /** Saves and returns a new token, or null when the session is over. Use plain fetch, not this client. */
+  refresh: () => Token | Promise<Token>
+  /** Runs once when the session is over. */
+  onExpired?: () => void
+  /** Headers that carry the token. Default: `Authorization: Bearer <token>`. */
+  headers?: (token: string) => Record<string, string>
+  /** Says whether a response means that the token is old. Default: status 401. */
+  shouldRefresh?: (response: Response) => boolean | Promise<boolean>
+}): Plugin {
+  const { getToken, refresh, onExpired, shouldRefresh = (response) => response.status === 401 } = options
+  let refreshing: Promise<Token> | undefined
+  // Without this, `onExpired: () => client.clear()` would start one refresh after another.
+  let deadToken: string | undefined
+  let ended = 0
+  let failure: { error: unknown } | undefined
+
+  async function refreshOnce(oldToken: string): Promise<Token> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const stuck = new Promise<never>((_, reject) => {
+      const error = new TimeoutError(`The token refresh took longer than ${refreshTimeout} ms.`)
+      timer = after(refreshTimeout, () => reject(error))
+    })
+    try {
+      const token = await Promise.race([refresh(), stuck])
+      if (!token) {
+        deadToken = oldToken
+        const current = await getToken()
+        const newLogin = current && current !== oldToken
+        if (!newLogin) onExpired?.()
+      }
+      failure = undefined
+      return token
+    } catch (error) {
+      failure = { error }
+      throw error
+    } finally {
+      ended++
+      clearTimeout(timer)
+    }
+  }
+
+  async function newerToken(oldToken: string, endedBefore: number, signal: AbortSignal): Promise<Token> {
+    const current = await getToken()
+    if (current !== oldToken) return current
+    if (oldToken === deadToken) return null
+    if (!refreshing && failure && ended > endedBefore) throw failure.error
+    refreshing ??= refreshOnce(oldToken).finally(() => (refreshing = undefined))
+    return abortable(refreshing, signal)
+  }
+
+  function withToken(request: TagfetchRequest, token: string): TagfetchRequest {
+    const headers = new Headers(request.headers)
+    const extra = options.headers?.(token) ?? { Authorization: `Bearer ${token}` }
+    for (const [name, value] of Object.entries(extra)) {
+      try {
+        headers.set(name, value)
+      } catch {
+        // The built-in error message repeats the token.
+        throw new Error(`authRefresh: the value for the "${name}" header has characters that headers can't hold.`)
+      }
+    }
+    // On a redirect to another domain, fetch drops Authorization but keeps every other header.
+    return { ...request, headers, ...(options.headers && { redirect: "error" }) }
+  }
+
+  return {
+    name: "auth-refresh",
+    async handle(request, next) {
+      if (new URL(request.url).origin !== new URL(request.baseURL).origin) return next(request)
+
+      const send = async (token: Token) => {
+        const response = await next(token ? withToken(request, token) : request)
+        return { response, refused: await shouldRefresh(response.clone()) }
+      }
+
+      const endedBefore = ended
+      const token = await getToken()
+      let { response, refused } = await send(token)
+      if (refused && token) {
+        const newToken = await newerToken(token, endedBefore, request.signal)
+        if (newToken) ({ response, refused } = await send(newToken))
+      }
+      // `shouldRefresh` can refuse a 200, which must not be taken for data.
+      if (refused && response.ok) throw await httpError(request.endpoint, response)
+      return response
+    },
+  }
+}

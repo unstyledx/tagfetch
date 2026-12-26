@@ -1,0 +1,46 @@
+import { setupServer, type SetupServer } from "msw/node"
+import { createClient, type Client } from "tagfetch"
+import { expect, test as base, vi } from "vitest"
+import { baseURL, handlers } from "./handlers.js"
+
+export const test = base.extend<{
+  server: SetupServer
+  sent: string[]
+  client: Client
+  clock: { tick: (ms: number) => Promise<unknown> }
+}>({
+  sent: async ({}, use) => use([]),
+
+  server: [
+    async ({ sent }, use) => {
+      const unhandled: string[] = []
+      const server = setupServer(...handlers)
+      server.events.on("request:start", ({ request }) => {
+        const { pathname, search } = new URL(request.url)
+        sent.push(`${request.method} ${pathname}${search}`)
+      })
+      server.events.on("request:unhandled", ({ request }) => {
+        unhandled.push(`${request.method} ${request.url}`)
+      })
+      server.listen({ onUnhandledFrame: "error" })
+      await use(server)
+      server.close()
+      vi.unstubAllGlobals()
+      expect(unhandled, "requests without a handler").toEqual([])
+    },
+    { auto: true },
+  ],
+
+  client: async ({}, use) => {
+    const client = createClient({ baseURL })
+    await use(client)
+    client.clear()
+  },
+
+  clock: async ({}, use) => {
+    // The fake server needs the other timers to be real.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
+    await use({ tick: (ms) => vi.advanceTimersByTimeAsync(ms) })
+    vi.useRealTimers()
+  },
+})

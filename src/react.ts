@@ -1,0 +1,70 @@
+import {
+  createContext,
+  createElement,
+  useCallback,
+  useContext,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react"
+import type { createCache } from "./cache.js"
+import type { Client, FetchOptions } from "./client.js"
+import type { Endpoint, InputArgs, WriteMethod } from "./endpoint.js"
+
+const ClientContext = createContext<Client | undefined>(undefined)
+
+export function TagfetchProvider(props: { client: Client; children?: ReactNode }) {
+  return createElement(ClientContext.Provider, { value: props.client }, props.children)
+}
+
+function useClient() {
+  const client = useContext(ClientContext)
+  if (!client) throw new Error("useQuery and useMutation only work inside <TagfetchProvider client={client}>.")
+  return client as Client & ReturnType<typeof createCache>
+}
+
+export type QueryResult<Output> =
+  | { readonly isLoading: true; readonly data: undefined; readonly error: undefined }
+  | { readonly isLoading: false; readonly data: Output; readonly error: undefined }
+  | { readonly isLoading: false; readonly data: Output | undefined; readonly error: Error }
+
+export function useQuery<Input, Output>(
+  endpoint: Endpoint<"GET", Input, Output>,
+  ...args: InputArgs<Input>
+): QueryResult<Output> {
+  const client = useClient()
+  const input = args[0] ?? {}
+  const key = client.keyOf(endpoint, input)
+  // `key` stands for the endpoint and input, which are often new objects on every render.
+  const subscribe = useCallback(
+    (listener: () => void) => client.subscribe(endpoint, input, listener),
+    [client, key],
+  )
+  return useSyncExternalStore(subscribe, () => client.stateOf(key)) as QueryResult<Output>
+}
+
+export function useMutation<M extends WriteMethod, Input, Output>(
+  endpoint: Endpoint<M, Input, Output>,
+  options: Pick<FetchOptions<WriteMethod, Input>, "optimistic"> = {},
+) {
+  const client = useClient()
+  const lastCall = useRef(0)
+  const [{ running, error }, setState] = useState<{ running: number; error?: Error }>({ running: 0 })
+
+  function mutate(...args: InputArgs<Input>): Promise<Output> {
+    const call = ++lastCall.current
+    setState(({ running }) => ({ running: running + 1 }))
+    const finish = (error?: Error) =>
+      setState((state) => ({
+        running: state.running - 1,
+        error: call === lastCall.current ? error : state.error,
+      }))
+    const saved = (client as { fetch: (...all: unknown[]) => Promise<Output> }).fetch(endpoint, args[0], options)
+    // Also handles the rejection, so ignoring the returned promise is safe.
+    saved.then(() => finish(), finish)
+    return saved
+  }
+
+  return { mutate, isPending: running > 0, error }
+}

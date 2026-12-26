@@ -1,0 +1,71 @@
+{
+  "name": "tagfetch",
+  "version": "0.1.0",
+  "description": "A small typed fetch client with tag-based caching, plugins, token refresh and React hooks.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/unstyledx/tagfetch.git"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./react": {
+      "types": "./dist/react.d.ts",
+      "default": "./dist/react.js"
+    },
+    "./auth-refresh": {
+      "types": "./dist/auth-refresh.d.ts",
+      "default": "./dist/auth-refresh.js"
+    },
+    "./retry": {
+      "types": "./dist/retry.d.ts",
+      "default": "./dist/retry.js"
+    }
+  },
+  "files": [
+    "dist",
+    "AGENTS.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "packageManager": "pnpm@12.30.1",
+  "scripts": {
+    "build": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --project node --project react-19 --project react-18",
+    "test:types": "tsc -p src/__tests__/types && node node_modules/typescript-5.5/bin/tsc -p src/__tests__/types",
+    "test:package": "vitest run --project package",
+    "check": "pnpm typecheck && pnpm test && pnpm build && pnpm test:types && pnpm test:package"
+  },
+  "peerDependencies": {
+    "react": "^18.0.0 || ^19.0.0"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
+    "@types/node": "22.20.8",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "esbuild": "0.28.2",
+    "jsdom": "31.3.0",
+    "msw": "3.0.13",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "7.1.2",
+    "typescript-5.5": "npm:typescript@5.5.4",
+    "vite": "8.4.5",
+    "vitest": "5.1.2",
+    "zod": "4.6.7"
+  }
+}
