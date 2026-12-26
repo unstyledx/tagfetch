@@ -5,7 +5,7 @@ import type { createCache } from "../cache.js"
 export function watch(client: Client, endpoint: Endpoint, input = {}) {
   const cache = client as Client & ReturnType<typeof createCache>
   const key = cache.keyOf(endpoint, input)
-  const stop = cache.subscribe(endpoint, input, () => {})
+  const stop = cache.subscribe(key, endpoint, input, () => {})
   return {
     stop,
     get state() {

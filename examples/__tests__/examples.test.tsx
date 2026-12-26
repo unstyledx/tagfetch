@@ -9,7 +9,7 @@ import { App } from "../App.js"
 import { add } from "../checked.js"
 import { client, logOut } from "../client.js"
 import { DoneButton } from "../DoneButton.js"
-import { client as languageClient, getHelp, settings } from "../language.js"
+import { client as languageClient, getHelp, setLanguage } from "../language.js"
 import { logger } from "../logger.js"
 import { addAndRefresh, rename, titleOf } from "../outside-react.js"
 import { session } from "../session.js"
@@ -132,7 +132,7 @@ test("the logger writes the endpoint without its values", async () => {
 test("the language is sent and kept apart in the cache", async ({ server }) => {
   server.use(http.get(`${api}/help`, ({ request }) => HttpResponse.json(request.headers.get("Accept-Language"))))
   await expect(languageClient.fetch(getHelp)).resolves.toBe("en")
-  settings.language = "hi"
+  setLanguage("hi")
   await expect(languageClient.fetch(getHelp)).resolves.toBe("hi")
 })
 

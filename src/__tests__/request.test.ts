@@ -95,6 +95,19 @@ describe("headers", () => {
     ])
   })
 
+  test("an endpoint's function gets the input as you passed it, and the client's gets nothing", async ({ server }) => {
+    const all = received(server)
+    const fromClient = vi.fn((..._: unknown[]) => ({}))
+    const client = createClient({ baseURL, headers: fromClient })
+    const headers = ({ path, body }: { path: { id: unknown }; body?: object }) => ({ "X-Input": `${path.id} ${body && "body"}` })
+    const get = endpoint("GET", "/todos/:id", { tags: ["todo"], headers })
+    const save = endpoint("PATCH", "/todos/:id", { body: type<object>(), headers })
+    await client.fetch(get, { path: { id: 1 } })
+    await client.fetch(save, { path: { id: 2 }, body: {} })
+    expect(all.map((headers) => headers.get("X-Input"))).toEqual(["1 undefined", "2 body"])
+    expect(fromClient.mock.calls).toEqual([[undefined], [undefined]])
+  })
+
   test("a function is read again for each call, and a repeat sends the same values", async ({ server }) => {
     const all = received(server)
     let count = 0
@@ -144,8 +157,7 @@ describe("headers", () => {
 
   test("an undefined value is left out", async ({ client, server }) => {
     const all = received(server)
-    const headers: { "X-Tenant"?: string } = { "X-Tenant": undefined }
-    await client.fetch(listTodos, {}, { headers: headers as Record<string, string> })
+    await client.fetch(listTodos, {}, { headers: { "X-Tenant": undefined } })
     expect(all[0]!.has("X-Tenant")).toBe(false)
   })
 

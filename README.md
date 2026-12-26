@@ -320,14 +320,15 @@ Set headers on the client, on an endpoint or on one call:
 ```ts
 createClient({ baseURL, headers: () => ({ "Accept-Language": settings.language }) })
 endpoint("GET", "/report", { tags: ["report"], headers: { Accept: "text/csv" } })
-client.fetch(getReport, {}, { headers: { "X-Request-Id": id } })
+client.fetch(getReport, {}, { headers: { "X-Source": "menu" } })
 add.mutate({ body: { title } }, { headers: { "Idempotency-Key": id } })
 ```
 
 `useQuery` takes no headers, because several components can share its data.
 
 - **The same header twice:** the call wins over the endpoint, and the endpoint over the client. Plugins run last, so they win over all three.
-- **Functions:** on the client and on an endpoint, a function is read again for each call that goes to the server. A repeat, by `retry` or after a token refresh, sends the same values. A call takes fixed values.
+- **Functions:** on the client and on an endpoint, a function is read again for each call that goes to the server. A repeat, by `retry` or after a token refresh, sends the same values. An endpoint's function gets the input, like `tags`. A call takes fixed values.
+- **When data loads again:** the headers you gave to `client.fetch` stay with that data in the cache and are sent again, also a value meant for one time, such as a request ID. The newest call that gives headers replaces them, also when its answer comes from the cache. `headers: {}` removes them, and `client.clear()` forgets them. Data with other tags doesn't get them.
 - **`Content-Type`:** tagfetch sets it for you. Don't set it on the client, because that breaks file uploads.
 - **Other domains:** the client's headers only go to the origin of your `baseURL`. Headers of an endpoint or a call go wherever that request goes.
 - **Redirects:** fetch follows them and sends your headers along, also to another domain. It only drops `Authorization` there. Don't put a secret in another header if your API redirects to addresses you don't control.
@@ -338,7 +339,7 @@ Headers don't count for the cache. If a header of the client or an endpoint chan
 ```ts
 import { createClient, endpoint, type } from "tagfetch"
 
-export const settings = { language: "en" }
+const settings = { language: "en" }
 
 export const client = createClient({
   baseURL: "https://api.example.com",
@@ -349,11 +350,16 @@ export const getHelp = endpoint("GET", "/help", {
   response: type<string>(),
   tags: () => ["help", settings.language],
 })
+
+export function setLanguage(language: string) {
+  settings.language = language
+  client.invalidate(["help"]) // components on screen read their tags again and load the new language
+}
 ```
 
-React doesn't notice a change of `settings.language`, so render your components again after it, for example with a `key` on your app.
+React doesn't notice a change of `settings.language` by itself. `client.invalidate` tells it: a component on screen reads its tags again and loads the data for the new ones. The English text stays in the cache under its own tags.
 
-A header on one call can't be in the tags. On an endpoint that reads, only use it for something that leaves the answer the same, such as a request ID. Data that loads again by itself doesn't send it.
+A header on one call can't be in the tags. On an endpoint that reads, only use it for something that leaves the answer the same.
 
 ## Plugins
 

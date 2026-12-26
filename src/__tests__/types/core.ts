@@ -40,7 +40,10 @@ const getNote = endpoint("GET", "/todos/:id/notes/:noteId", { tags: ["note"], he
 const search = endpoint("GET", "https://search.example.com/find", {
   query: type<{ text: string }>(),
   tags: () => ["search"],
-  headers: () => ({ "X-A": "1" }),
+  headers: ({ query }) => {
+    same<typeof query, { text: string }>(true)
+    return { "X-A": query.text }
+  },
 })
 const searchByPost = endpoint("POST", "/search/:kind", {
   body: type<{ text: string }>(),
@@ -56,7 +59,14 @@ const searchByPost = endpoint("POST", "/search/:kind", {
 const addTodo = endpoint("POST", "/todos", {
   body: type<{ title: string }>(),
   response: type<Todo>(),
-  invalidates: ({ body }) => [body.title, ["todos", 5]],
+  headers: ({ body }) => {
+    same<typeof body, { title: string }>(true)
+    return { "X-A": body.title }
+  },
+  invalidates: ({ body }) => {
+    same<typeof body, { title: string }>(true)
+    return [body.title, null, ["todos", 5, true]]
+  },
 })
 
 export async function calls() {
@@ -127,8 +137,11 @@ export async function calls() {
   endpoint("GET", "/a", { invalidates: ["a"] })
   // @ts-expect-error an empty list says nothing
   endpoint("GET", "/a", { tags: [] })
-  // @ts-expect-error a tag is text or a number
-  endpoint("GET", "/a", { tags: ["a", true] })
+  endpoint("GET", "/a", { tags: ["a", 1, true, false, null] })
+  // @ts-expect-error an object can't be a tag
+  endpoint("GET", "/a", { tags: ["a", { page: 1 }] })
+  // @ts-expect-error the endpoint's headers can't be waited for either
+  endpoint("GET", "/a", { tags: ["a"], headers: async () => ({ "X-A": "1" }) })
   // @ts-expect-error a page that can be missing needs a default
   endpoint("GET", "/a", { query: type<{ page?: number }>(), tags: ({ query }) => ["a", query?.page] })
   // @ts-expect-error an endpoint reads or saves, never both

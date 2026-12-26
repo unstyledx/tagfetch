@@ -4,7 +4,7 @@ import { HttpError, NetworkError, TimeoutError, ValidationError } from "./errors
 import { check } from "./schema.js"
 import { buildURL, parseBaseURL } from "./url.js"
 
-export type HeaderValues = Record<string, string>
+export type HeaderValues = Record<string, string | undefined>
 
 export type TagfetchRequest = Omit<RequestInit, "method" | "headers" | "signal"> & {
   readonly url: string
@@ -100,7 +100,7 @@ export function createSend(options: RequestOptions): Send {
     const { options: shapes } = endpoint
     // Read before the first wait, so that they fit the tags, which were read just now.
     const clientHeaders = valuesOf(options.headers)
-    const endpointHeaders = valuesOf(shapes.headers)
+    const endpointHeaders = valuesOf(shapes.headers, input)
     const query = await check(shapes.query, input.query ?? {}, "request", `The query of ${name}`)
     const body = await check(shapes.body, input.body, "request", `The body of ${name}`)
     const url = buildURL(baseURL, endpoint, input.path, query as RequestInput["query"])
@@ -135,8 +135,8 @@ export function createSend(options: RequestOptions): Send {
   }
 }
 
-function valuesOf(headers: RequestOptions["headers"]): HeaderValues | undefined {
-  return typeof headers === "function" ? headers() : headers
+function valuesOf(headers: Endpoint["options"]["headers"], input?: RequestInput): HeaderValues | undefined {
+  return typeof headers === "function" ? headers(input) : headers
 }
 
 export function setHeaders(headers: Headers, source: string, values: HeaderValues = {}): void {

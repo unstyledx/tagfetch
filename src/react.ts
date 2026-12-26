@@ -1,8 +1,8 @@
 import {
   createContext,
   createElement,
-  useCallback,
   useContext,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -37,11 +37,19 @@ export function useQuery<Input, Output>(
   const input = args[0] ?? {}
   const key = client.keyOf(endpoint, input)
   // `key` stands for the endpoint and input, which are often new objects on every render.
-  const subscribe = useCallback(
-    (listener: () => void) => client.subscribe(endpoint, input, listener),
-    [client, key],
-  )
-  return useSyncExternalStore(subscribe, () => client.stateOf(key)) as QueryResult<Output>
+  const { subscribe, getSnapshot } = useMemo(() => {
+    let shown = { state: client.stateOf(key) }
+    return {
+      subscribe: (listener: () => void) => client.subscribe(key, endpoint, input, listener),
+      // A new object for every key. React would skip a move between two entries that are both still loading.
+      getSnapshot() {
+        const state = client.stateOf(key)
+        if (state !== shown.state) shown = { state }
+        return shown
+      },
+    }
+  }, [client, key])
+  return useSyncExternalStore(subscribe, getSnapshot).state as QueryResult<Output>
 }
 
 export function useMutation<Input, Output>(

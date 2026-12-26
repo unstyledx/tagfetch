@@ -1,6 +1,6 @@
 import { abortable, after } from "./async.js"
 import { nameOf, type Endpoint, type Invalidated, type Tag } from "./endpoint.js"
-import type { HeaderValues, RequestInput, Send } from "./request.js"
+import { setHeaders, type HeaderValues, type RequestInput, type Send } from "./request.js"
 
 type Update = (data: any) => unknown
 type SetData = (endpoint: Endpoint, input: RequestInput, update: Update) => void
@@ -18,6 +18,8 @@ type Load = {
   waiting: number
 }
 
+type Use = { readonly endpoint: Endpoint; readonly input: RequestInput }
+
 type Entry = ReturnType<typeof newEntry>
 
 const loading: EntryState = { data: undefined, error: undefined, isLoading: true }
@@ -30,11 +32,12 @@ function newEntry(key: string, endpoint: Endpoint, input: RequestInput) {
     state: loading,
     hasData: false,
     serverData: undefined as unknown,
+    headers: undefined as HeaderValues | undefined,
     loadedAt: 0,
     stale: false,
     changes: [] as Update[],
     load: undefined as Load | undefined,
-    listeners: new Set<() => void>(),
+    listeners: new Map<() => void, Use>(),
     dropTimer: undefined as ReturnType<typeof setTimeout> | undefined,
   }
 }
@@ -43,8 +46,7 @@ export function createCache(send: Send, options: { freshFor: number; keepFor: nu
   // In order of use: the first entry is the one used longest ago.
   const entries = new Map<string, Entry>()
 
-  function open(endpoint: Endpoint, input: RequestInput): Entry {
-    const key = keyOf(endpoint, input)
+  function open(endpoint: Endpoint, input: RequestInput, key = keyOf(endpoint, input)): Entry {
     const entry = entries.get(key) ?? newEntry(key, endpoint, input)
     entry.endpoint = endpoint
     entry.input = input
@@ -59,15 +61,15 @@ export function createCache(send: Send, options: { freshFor: number; keepFor: nu
 
   function setState(entry: Entry, state: EntryState): void {
     entry.state = state
-    for (const listener of entry.listeners) listener()
+    for (const listener of entry.listeners.keys()) listener()
   }
 
-  function load(entry: Entry, headers?: HeaderValues): Load {
+  function load(entry: Entry): Load {
     const controller = new AbortController()
     const started: Load = {
       controller,
       waiting: 0,
-      promise: send(entry.endpoint, entry.input, controller.signal, headers),
+      promise: send(entry.endpoint, entry.input, controller.signal, entry.headers),
     }
     entry.load = started
     clearTimeout(entry.dropTimer)
@@ -103,7 +105,13 @@ export function createCache(send: Send, options: { freshFor: number; keepFor: nu
   }
 
   function reload(entry: Entry): void {
-    if (entry.stale && entry.listeners.size && !entry.changes.length && !entry.load && fitsKey(entry)) load(entry)
+    const uses = [...entry.listeners.values()]
+    if (!entry.stale || !uses.length || entry.load) return
+    const fits = (use: Use) => fitsKey(entry.key, use)
+    const use = [entry, ...uses].find(fits)
+    if (use && !entry.changes.length) load(Object.assign(entry, { endpoint: use.endpoint, input: use.input }))
+    // Renders the components, which then read their tags again and move to another entry.
+    if (!uses.every(fits)) setState(entry, { ...entry.state })
   }
 
   async function read(
@@ -113,12 +121,15 @@ export function createCache(send: Send, options: { freshFor: number; keepFor: nu
     headers?: HeaderValues,
   ): Promise<unknown> {
     signal?.throwIfAborted()
+    // Fails now, because a wrong header would otherwise break later loads of the same data.
+    setHeaders(new Headers(), nameOf(endpoint), headers)
     const entry = open(endpoint, input)
+    if (headers) entry.headers = { ...headers }
     if (isFresh(entry)) {
       dropIfUnused(entry)
       return entry.state.data
     }
-    const running = entry.load ?? load(entry, headers)
+    const running = entry.load ?? load(entry)
     running.waiting++
     try {
       return await abortable(running.promise, signal)
@@ -246,7 +257,7 @@ export function createCache(send: Send, options: { freshFor: number; keepFor: nu
   }
 
   function invalidate(items: Invalidated): void {
-    const starts = items.map((item) => textOf(typeof item === "object" ? item : [item]))
+    const starts = items.map((item) => textOf([item].flat()))
     for (const entry of [...entries.values()].filter(({ key }) => starts.some((start) => key.startsWith(start)))) {
       entry.stale = true
       const wasLoading = ignoreLoad(entry)
@@ -276,6 +287,7 @@ export function createCache(send: Send, options: { freshFor: number; keepFor: nu
         entry.changes = []
         entry.hasData = false
         entry.serverData = undefined
+        entry.headers = undefined
         entry.stale = true
         setState(entry, loading)
         if (entry.listeners.size) reload(entry)
@@ -285,10 +297,10 @@ export function createCache(send: Send, options: { freshFor: number; keepFor: nu
 
     stateOf: (key: string): EntryState => entries.get(key)?.state ?? loading,
 
-    subscribe(endpoint: Endpoint, input: RequestInput, listener: () => void): () => void {
-      const entry = open(endpoint, input)
+    subscribe(key: string, endpoint: Endpoint, input: RequestInput, listener: () => void): () => void {
+      const entry = open(endpoint, input, key)
       clearTimeout(entry.dropTimer)
-      entry.listeners.add(listener)
+      entry.listeners.set(listener, { endpoint, input })
       if (!isFresh(entry)) entry.stale = true
       reload(entry)
       makeRoom()
@@ -315,7 +327,7 @@ function textOf(tags: readonly Tag[]): string {
 }
 
 // Tags can depend on more than the input, such as the language, and that may have changed.
-function fitsKey({ key, endpoint, input }: Entry): boolean {
+function fitsKey(key: string, { endpoint, input }: Use): boolean {
   try {
     return keyOf(endpoint, input) === key
   } catch {

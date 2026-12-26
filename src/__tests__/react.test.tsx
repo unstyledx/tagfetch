@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { http, HttpResponse } from "msw/http"
-import { StrictMode, version, type ReactNode } from "react"
+import type { SetupServer } from "msw/node"
+import { StrictMode, useEffect, version, type ReactNode } from "react"
 import { createClient, endpoint, HttpError, type, type Client } from "tagfetch"
 import { TagfetchProvider, useMutation, useQuery } from "tagfetch/react"
 import { afterEach, describe, expect, vi } from "vitest"
@@ -199,6 +200,130 @@ describe("useQuery", () => {
     expect(() => render(<List />)).toThrow("<TagfetchProvider client={client}>")
     vi.restoreAllMocks()
     window.removeEventListener("error", quiet)
+  })
+})
+
+describe("tags that depend on more than the input", () => {
+  const setup = (server: SetupServer) => {
+    const settings = { language: "en" }
+    const client = createClient({ baseURL, headers: () => ({ "Accept-Language": settings.language }) })
+    const help = endpoint("GET", "/help", { response: type<string>(), tags: () => ["help", settings.language] })
+    server.use(http.get(`${baseURL}/help`, ({ request }) => HttpResponse.json(request.headers.get("Accept-Language"))))
+    function Help({ onMount }: { onMount?: () => void }) {
+      useEffect(() => onMount?.(), [])
+      return useQuery(help).data ?? "Loading"
+    }
+    return { client, settings, help, Help }
+  }
+
+  test.for(["invalidate", "clear"] as const)("%s shows the new language", async (how, { server, sent }) => {
+    const { client, settings, help, Help } = setup(server)
+    show(client, <Help />)
+    await shows("en")
+    settings.language = "hi"
+    act(() => (how === "clear" ? client.clear() : client.invalidate(["help"])))
+    await shows("hi")
+    expect(sent).toHaveLength(2)
+    settings.language = "en"
+    expect(client.getData(help)).toBe(how === "clear" ? undefined : "en")
+    act(() => client.invalidate(["help"]))
+    await shows("en")
+  })
+
+  test.for(["invalidate", "clear"] as const)("%s also does while the old one still loads", async (how, { server }) => {
+    const { client, settings, Help } = setup(server)
+    show(client, <Help />)
+    settings.language = "hi"
+    act(() => (how === "clear" ? client.clear() : client.invalidate(["help"])))
+    await shows("hi")
+  })
+
+  test("also when the first answer arrives before `invalidate`", async ({ server }) => {
+    const { client, settings, Help } = setup(server)
+    const answer = holdBack(server, "/help")
+    show(client, <Help />)
+    await answer.arrived(1)
+    settings.language = "hi"
+    await act(() => answer.answer(0, "en"))
+    expect(text()).toBe("Loading")
+    await answer.arrived(2)
+    await act(() => answer.answer(1, "hi"))
+    expect(text()).toBe("hi")
+  })
+
+  test("also while a save with an early change is running", async ({ server }) => {
+    const { client, settings, help, Help } = setup(server)
+    const post = holdBack(server, "/todos", "post")
+    show(client, <Help />)
+    await shows("en")
+    const optimistic = (cache: Pick<Client, "setData">) => cache.setData(help, {}, (data) => `${data}!`)
+    const saving = client.fetch(addTodo, { body: { title: "Read" } }, { optimistic })
+    await shows("en!")
+    settings.language = "hi"
+    act(() => client.invalidate(["help"]))
+    await shows("hi")
+    post.answer(0, {})
+    await act(() => saving)
+    settings.language = "en"
+    act(() => client.invalidate(["help"]))
+    await shows("en")
+  })
+
+  test.for(["invalidate", "clear"] as const)("%s loads all components that shared data and no longer do", async (how, { server }) => {
+    const { client, settings } = setup(server)
+    const page = endpoint("GET", "/help", {
+      query: type<{ language?: string }>(),
+      response: type<string>(),
+      tags: ({ query }) => ["help", query?.language ?? settings.language],
+      headers: ({ query }) => (query?.language ? { "Accept-Language": query.language } : {}),
+    })
+    const Page = ({ language }: { language?: string }) => `${useQuery(page, { query: { language } }).data ?? "Loading"} `
+    show(client, [<Page key="1" />, <Page key="2" language="en" />, <Page key="3" />])
+    await shows("en en en ")
+    settings.language = "hi"
+    act(() => (how === "clear" ? client.clear() : client.invalidate(["help"])))
+    expect(text()).toBe(how === "clear" ? "Loading Loading Loading " : "Loading en Loading ")
+    await shows("hi en hi ")
+  })
+
+  test("without a change, `invalidate` only renders for the new data", async ({ server }) => {
+    const { client, help } = setup(server)
+    const Counted = vi.fn(() => useQuery(help).data ?? "Loading")
+    render(<TagfetchProvider client={client}><Counted /></TagfetchProvider>)
+    await shows("en")
+    Counted.mockClear()
+    act(() => client.invalidate(["help"]))
+    expect(Counted).not.toHaveBeenCalled()
+    await vi.waitFor(() => expect(Counted).toHaveBeenCalledTimes(1))
+  })
+
+  test("many changes in a row, each before the data is there, show the last one", async ({ server }) => {
+    const { client, settings, Help } = setup(server)
+    show(client, <Help />)
+    for (const language of ["hi", "de", "fr", "es", "it", "pt", "ja"]) {
+      settings.language = language
+      act(() => client.invalidate(["help"]))
+    }
+    await shows("ja")
+  })
+
+  test("tags that differ every time are an error, not endless renders or requests", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    let time = 0
+    const transport = vi.fn(async () => Response.json("data"))
+    const latest = endpoint("GET", "/latest", { tags: () => ["latest", ++time] })
+    const Latest = () => String(useQuery(latest).data)
+    expect(() => show(createClient({ baseURL, transport }), <Latest />)).toThrow("Maximum update depth exceeded")
+    expect(transport).not.toHaveBeenCalled()
+    vi.restoreAllMocks()
+  })
+
+  test("a change while the component mounts doesn't leave it loading", async ({ server }) => {
+    const { client, settings, Help } = setup(server)
+    show(client, <Help onMount={() => void (settings.language = "hi")} />)
+    await vi.waitFor(() => expect(text()).not.toBe("Loading"))
+    act(() => client.invalidate(["help"]))
+    await shows("hi")
   })
 })
 

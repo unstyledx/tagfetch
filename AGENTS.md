@@ -9,7 +9,8 @@ This guide belongs to the installed version. Every example that names a file is 
 - Put `tags` on endpoints that read, whatever the method. Every GET needs them. Without `tags`, an endpoint saves and is never cached. Never use `tags` and `invalidates` together.
 - Tags are the only key in the cache. Put everything in them that makes the answer differ: the page, the ID, a filter, the language. A forgotten one shows wrong data without an error.
 - Order tags from general to specific, and give each endpoint its own: `["todos", "page", 2]` and `["todos", 5]`. Never `["todos", 2]` for a page, because that is todo 2.
-- A tag is text or a number, and `5` isn't `"5"`. Give optional values a default: `query?.page ?? 1`.
+- A tag is text, a number, `true`, `false` or `null`, and `5` isn't `"5"`. Never `undefined`, so give optional values a default: `query?.page ?? 1`.
+- If a tag reads something outside the input, such as the language, call `client.invalidate` after it changes. Never put the current time or a random value in a tag. A component then fails with "Maximum update depth exceeded".
 - `invalidates` and `client.invalidate` take a list of items. `["todos", "stats"]` reloads both groups. `[["todos", 5]]` reloads only todo 5.
 - Import plugins from their own path: `tagfetch/auth-refresh` and `tagfetch/retry`. Import hooks from `tagfetch/react`.
 - Path values go in `path`, query values in `query`, and the body in `body`. Never put `?` in an endpoint's URL.
@@ -60,7 +61,7 @@ export const updateTodo = endpoint("PATCH", "/todos/:id", {
 ```ts
 import { createClient, endpoint, type } from "tagfetch"
 
-export const settings = { language: "en" }
+const settings = { language: "en" }
 
 export const client = createClient({
   baseURL: "https://api.example.com",
@@ -71,6 +72,11 @@ export const getHelp = endpoint("GET", "/help", {
   response: type<string>(),
   tags: () => ["help", settings.language],
 })
+
+export function setLanguage(language: string) {
+  settings.language = language
+  client.invalidate(["help"]) // components on screen read their tags again and load the new language
+}
 ```
 
 ## Set up the client
@@ -253,7 +259,7 @@ export const logger = (log: (line: string) => void = console.log): Plugin => ({
 | Load only when a value is known | Put `useQuery` in a child component, and render it once the value is there |
 | Load again by hand | `client.invalidate(["todos"])` |
 | Do something after a save | `await add.mutate({ body })` inside `try` |
-| Add a header | `headers` on the client, on the endpoint, in the third argument of `client.fetch` or in the second one of `mutate`. Never in `useQuery` |
+| Add a header | `headers` on the client, on the endpoint, in the third argument of `client.fetch` or in the second one of `mutate`. Never in `useQuery`. The cache sends those of `client.fetch` again when that data reloads, until a newer call gives others or `headers: {}` |
 | Ask the server every time | `freshFor: 0` on the endpoint, and `keepFor: 0` to keep nothing either |
 | Send cookies to another domain | A plugin that passes `{ ...request, credentials: "include" }` to `next` |
 

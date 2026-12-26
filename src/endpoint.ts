@@ -24,17 +24,17 @@ type InputOf<Url extends string, Query, Body> = ([PathNames<Url>] extends [never
 
 type OutputOf<Response> = Response extends Schema<any, infer Output> ? Output : unknown
 
-export type Tag = string | number
+export type Tag = string | number | boolean | null
 
 export type Invalidated = readonly (Tag | readonly Tag[])[]
 
-type SharedOptions<Query, Response> = {
+type SharedOptions<Input, Query, Response> = {
   /** Schema of the query values, or `type<T>()`. */
   query?: Query
   /** Schema of the response, or `type<T>()`. Default: unknown. */
   response?: Response
-  /** Headers for this endpoint. They win over the client's. A function is read again for each call. */
-  headers?: HeaderValues | (() => HeaderValues)
+  /** Headers for this endpoint. They win over the client's. A function gets the input and is read again for each call. */
+  headers?: HeaderValues | ((input: Input) => HeaderValues)
   /** Milliseconds before one try fails with TimeoutError. Default: the client's `timeout`. */
   timeout?: number
 }
@@ -44,7 +44,7 @@ type WithBody<Body> = {
   body?: Body
 }
 
-type ReadOptions<Input, Query, Response> = SharedOptions<Query, Response> & {
+type ReadOptions<Input, Query, Response> = SharedOptions<Input, Query, Response> & {
   /** The key in the cache. Holds everything that makes the answer differ, from general to specific. */
   tags: readonly [Tag, ...Tag[]] | ((input: Input) => readonly Tag[])
   /** Milliseconds that cached data is used without a new request. Default: the client's `freshFor`. */
@@ -53,7 +53,7 @@ type ReadOptions<Input, Query, Response> = SharedOptions<Query, Response> & {
   keepFor?: number
 }
 
-type SaveOptions<Input, Query, Body, Response> = SharedOptions<Query, Response> &
+type SaveOptions<Input, Query, Body, Response> = SharedOptions<Input, Query, Response> &
   WithBody<Body> & {
     /** Tags whose data loads again after a success. `["todos", 5]` as one item means only todo 5. */
     invalidates?: Invalidated | ((input: Input) => Invalidated)

@@ -43,7 +43,10 @@ describe("sharing", () => {
 
   test("tags with other values, another order or another type are other tags", async ({ client, server, sent }) => {
     server.use(anyItem)
-    const lists = [["a", 5], ["a", "5"], [5, "a"], ["a"], ["a", 5, 5], ["a,5"], ['a",5'], [NaN], [Infinity], [-Infinity]]
+    const lists = [
+      ["a", 5], ["a", "5"], [5, "a"], ["a"], ["a", 5, 5], ["a,5"], ['a",5'], [NaN], [Infinity], [-Infinity],
+      [true], ["true"], [false], [null], ["null"],
+    ]
     for (const tags of [...lists, ...lists]) await client.fetch(endpoint("GET", "/items/:id", { tags: () => tags }), item1)
     expect(sent).toHaveLength(lists.length)
   })
@@ -179,13 +182,16 @@ describe("invalidating", () => {
   })
 
   describe("compares each item from the start of the tags", () => {
-    const lists = [["todos"], ["todos", 5], ["todos", "5"], ["todos", 5, "notes"], ["done", "todos"], ["stats"], ["todos", 50]] as const
+    const lists = [["todos"], ["todos", 5], ["todos", "5"], ["todos", 5, "notes"], ["done", "todos"], ["stats"], ["todos", 50], ["todos", true], [null]] as const
+    const allTodos = [["todos"], ["todos", 5], ["todos", "5"], ["todos", 5, "notes"], ["todos", 50], ["todos", true]] as const
     test.for([
-      { items: ["todos"], reloads: [["todos"], ["todos", 5], ["todos", "5"], ["todos", 5, "notes"], ["todos", 50]] },
-      { items: [["todos"]], reloads: [["todos"], ["todos", 5], ["todos", "5"], ["todos", 5, "notes"], ["todos", 50]] },
+      { items: ["todos"], reloads: allTodos },
+      { items: [["todos"]], reloads: allTodos },
       { items: [["todos", 5]], reloads: [["todos", 5], ["todos", 5, "notes"]] },
-      { items: ["todos", 5], reloads: [["todos"], ["todos", 5], ["todos", "5"], ["todos", 5, "notes"], ["todos", 50]] },
+      { items: ["todos", 5], reloads: allTodos },
       { items: ["stats", ["todos", 5, "notes"]], reloads: [["todos", 5, "notes"], ["stats"]] },
+      { items: [["todos", true]], reloads: [["todos", true]] },
+      { items: [null], reloads: [[null]] },
       { items: ["notes"], reloads: [] },
       { items: [], reloads: [] },
       { items: [[]], reloads: lists }, // every list of tags starts with nothing
@@ -249,14 +255,70 @@ describe("headers", () => {
     expect(fromEndpoint).toHaveBeenCalledTimes(1)
   })
 
-  test("of a call belong to that call, so a reload doesn't send them again", async ({ client, server }) => {
-    const received: (string | null)[] = []
-    server.events.on("request:start", ({ request }) => void received.push(request.headers.get("X-Call")))
-    await client.fetch(getTodo, item1, { headers: { "X-Call": "1" } })
-    watch(client, getTodo, item1)
-    client.invalidate(["todos"])
-    await client.fetch(getTodo, item1)
-    expect(received).toEqual(["1", null])
+  describe("of a call go along when its data loads again", () => {
+    const setup = (client: Client, server: SetupServer) => {
+      const received: (string | null)[] = []
+      server.events.on("request:start", ({ request }) => void received.push(request.headers.get("X-Team")))
+      const get = (headers?: Record<string, string>) => client.fetch(getTodo, item1, { headers })
+      const reload = async () => {
+        client.invalidate(["todos"])
+        await client.fetch(getTodo, item1)
+      }
+      return { received, get, reload }
+    }
+
+    test("the newest call that gives headers wins, also when the cache answers it", async ({ client, server }) => {
+      const { received, get, reload } = setup(client, server)
+      await get({ "X-Team": "red" })
+      await get({ "X-Team": "blue" })
+      await get()
+      watch(client, getTodo, item1)
+      await reload()
+      await reload()
+      expect(received).toEqual(["red", "blue", "blue"])
+    })
+
+    test("a call without headers sends them too, until `{}` removes them", async ({ client, server }) => {
+      const { received, get, reload } = setup(client, server)
+      await get({ "X-Team": "red" })
+      await reload()
+      await get({})
+      await reload()
+      expect(received).toEqual(["red", "red", null])
+    })
+
+    test("a later change to the object you passed doesn't count", async ({ client, server }) => {
+      const { received, get, reload } = setup(client, server)
+      const headers = { "X-Team": "red" }
+      await get(headers)
+      headers["X-Team"] = "blue"
+      await reload()
+      expect(received).toEqual(["red", "red"])
+    })
+
+    test("`clear` forgets them, also for data on screen", async ({ client, server }) => {
+      const { received, get } = setup(client, server)
+      await get({ "X-Team": "red" })
+      const screen = watch(client, getTodo, item1)
+      client.clear()
+      await screen.shows(todos[0])
+      expect(received).toEqual(["red", null])
+    })
+
+    test("a wrong one fails that call only, also when the data is in the cache", async ({ client, server }) => {
+      const { received, get, reload } = setup(client, server)
+      await get({ "X-Team": "red" })
+      await expect(get({ "X-Team": "a\nb" })).rejects.toThrow('GET /todos/:id: the "X-Team" header has characters')
+      await reload()
+      expect(received).toEqual(["red", "red"])
+    })
+
+    test("other data doesn't get them", async ({ client, server }) => {
+      const { received, get } = setup(client, server)
+      await get({ "X-Team": "red" })
+      await client.fetch(getTodo, { path: { id: 2 } })
+      expect(received).toEqual(["red", null])
+    })
   })
 })
 
