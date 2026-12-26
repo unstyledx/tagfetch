@@ -10,7 +10,7 @@ import {
 } from "react"
 import type { createCache } from "./cache.js"
 import type { Client, FetchOptions } from "./client.js"
-import type { Endpoint, InputArgs, WriteMethod } from "./endpoint.js"
+import type { Endpoint, InputArgs } from "./endpoint.js"
 
 const ClientContext = createContext<Client | undefined>(undefined)
 
@@ -30,7 +30,7 @@ export type QueryResult<Output> =
   | { readonly isLoading: false; readonly data: Output | undefined; readonly error: Error }
 
 export function useQuery<Input, Output>(
-  endpoint: Endpoint<"GET", Input, Output>,
+  endpoint: Endpoint<"read", Input, Output>,
   ...args: InputArgs<Input>
 ): QueryResult<Output> {
   const client = useClient()
@@ -44,15 +44,15 @@ export function useQuery<Input, Output>(
   return useSyncExternalStore(subscribe, () => client.stateOf(key)) as QueryResult<Output>
 }
 
-export function useMutation<M extends WriteMethod, Input, Output>(
-  endpoint: Endpoint<M, Input, Output>,
-  options: Pick<FetchOptions<WriteMethod, Input>, "optimistic"> = {},
+export function useMutation<Input, Output>(
+  endpoint: Endpoint<"save", Input, Output>,
+  options: Pick<FetchOptions<"save", Input>, "optimistic"> = {},
 ) {
   const client = useClient()
   const lastCall = useRef(0)
   const [{ running, error }, setState] = useState<{ running: number; error?: Error }>({ running: 0 })
 
-  function mutate(...args: InputArgs<Input>): Promise<Output> {
+  function mutate(...args: InputArgs<Input, Pick<FetchOptions<"save">, "headers">>): Promise<Output> {
     const call = ++lastCall.current
     setState(({ running }) => ({ running: running + 1 }))
     const finish = (error?: Error) =>
@@ -60,7 +60,8 @@ export function useMutation<M extends WriteMethod, Input, Output>(
         running: state.running - 1,
         error: call === lastCall.current ? error : state.error,
       }))
-    const saved = (client as { fetch: (...all: unknown[]) => Promise<Output> }).fetch(endpoint, args[0], options)
+    const { fetch: send } = client as { fetch: (...all: unknown[]) => Promise<Output> }
+    const saved = send(endpoint, args[0], { ...options, ...args[1] })
     // Also handles the rejection, so ignoring the returned promise is safe.
     saved.then(() => finish(), finish)
     return saved

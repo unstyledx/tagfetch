@@ -1,11 +1,11 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { http, HttpResponse } from "msw/http"
 import { StrictMode, version, type ReactNode } from "react"
-import { createClient, endpoint, HttpError, type Client } from "tagfetch"
+import { createClient, endpoint, HttpError, type, type Client } from "tagfetch"
 import { TagfetchProvider, useMutation, useQuery } from "tagfetch/react"
 import { afterEach, describe, expect, vi } from "vitest"
 import { addTodo, getTodo, listTodos, updateTodo } from "./endpoints.js"
-import { todos } from "./fixtures/todos.js"
+import { todos, type Todo } from "./fixtures/todos.js"
 import { baseURL } from "./handlers.js"
 import { holdBack } from "./hold-back.js"
 import { test } from "./test.js"
@@ -115,13 +115,52 @@ describe("useQuery", () => {
 
   test("an endpoint that is made inside a component doesn't cause a loop", async ({ client, sent }) => {
     function Inline() {
-      const query = useQuery(endpoint("GET", "/todos", { freshFor: 0 }))
+      const query = useQuery(endpoint("GET", "/todos", { tags: ["todos"], freshFor: 0 }))
       return query.isLoading ? "Loading" : "Done"
     }
     show(client, <Inline />)
     await shows("Done")
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(sent).toHaveLength(1)
+  })
+
+  test("another input with the same tags keeps the data, without a new request or a loop", async ({ client, sent }) => {
+    const forgetful = endpoint("GET", "/todos/:id", { response: type<Todo>(), tags: ["todo"] })
+    const renders = vi.fn()
+    function Page({ id }: { id: number }) {
+      renders()
+      const todo = useQuery(forgetful, { path: { id } })
+      return todo.data?.title ?? "No data"
+    }
+    const inside = (id: number) => (
+      <TagfetchProvider client={client}>
+        <Page id={id} />
+      </TagfetchProvider>
+    )
+    const view = render(inside(1))
+    await shows("Buy milk")
+    renders.mockClear()
+    view.rerender(inside(2))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(text()).toBe("Buy milk")
+    expect(renders).toHaveBeenCalledTimes(1)
+    expect(sent).toEqual(["GET /todos/1"])
+  })
+
+  test("reads with a POST too", async ({ client, server, sent }) => {
+    server.use(http.post(`${baseURL}/search`, async ({ request }) => HttpResponse.json([await request.json()])))
+    const search = endpoint("POST", "/search", {
+      body: type<string>(),
+      response: type<string[]>(),
+      tags: ({ body }) => ["search", body],
+    })
+    function Results() {
+      const found = useQuery(search, { body: "milk" })
+      return found.data?.join() ?? "No data"
+    }
+    show(client, <Results />)
+    await shows("milk")
+    expect(sent).toEqual(["POST /search"])
   })
 
   test("client.clear() removes the data from the screen and loads again", async ({ client, server }) => {
@@ -203,6 +242,26 @@ describe("useMutation", () => {
     expect(text()).toBe("Add")
     await vi.waitFor(() => expect(isPending()).toBe(false))
     expect(text()).toBe("Add")
+  })
+
+  test("headers go with that one call, and win over the client's", async ({ server }) => {
+    const seen: (string | null)[] = []
+    server.use(
+      http.post(`${baseURL}/todos`, ({ request }) => {
+        seen.push(request.headers.get("X-Who"))
+        return HttpResponse.json({})
+      }),
+    )
+    let add!: { mutate: (input: { body: { title: string } }, options?: { headers?: Record<string, string> }) => unknown }
+    function Save() {
+      add = useMutation(addTodo)
+      return null
+    }
+    show(createClient({ baseURL, headers: { "X-Who": "client" } }), <Save />)
+    const input = { body: { title: "Read" } }
+    await act(async () => add.mutate(input, { headers: { "X-Who": "call" } }))
+    await act(async () => add.mutate(input))
+    expect(seen).toEqual(["call", "client"])
   })
 
   test("mutate can be awaited", async ({ client, server }) => {

@@ -6,8 +6,11 @@ This guide belongs to the installed version. Every example that names a file is 
 
 - Define every endpoint once with `endpoint()`. Never write a URL in a component.
 - Define endpoints at the top level of a file, not inside a component.
-- Put `tags` on GET endpoints and `invalidates` on endpoints that save.
-- Give each GET URL one endpoint. Two with the same URL share cached data.
+- Put `tags` on endpoints that read, whatever the method. Every GET needs them. Without `tags`, an endpoint saves and is never cached. Never use `tags` and `invalidates` together.
+- Tags are the only key in the cache. Put everything in them that makes the answer differ: the page, the ID, a filter, the language. A forgotten one shows wrong data without an error.
+- Order tags from general to specific, and give each endpoint its own: `["todos", "page", 2]` and `["todos", 5]`. Never `["todos", 2]` for a page, because that is todo 2.
+- A tag is text or a number, and `5` isn't `"5"`. Give optional values a default: `query?.page ?? 1`.
+- `invalidates` and `client.invalidate` take a list of items. `["todos", "stats"]` reloads both groups. `[["todos", 5]]` reloads only todo 5.
 - Import plugins from their own path: `tagfetch/auth-refresh` and `tagfetch/retry`. Import hooks from `tagfetch/react`.
 - Path values go in `path`, query values in `query`, and the body in `body`. Never put `?` in an endpoint's URL.
 - Handle `isLoading` first, then `error`. After that TypeScript knows that `data` is there.
@@ -15,9 +18,9 @@ This guide belongs to the installed version. Every example that names a file is 
 - Never log or store a token. Never log `request.headers`.
 - Inside `authRefresh`'s `refresh`, use plain `fetch`. A call through the same client would wait for itself.
 - Don't add 403 to `shouldRefresh`, unless the API really uses it for old tokens.
-- Only add a method to `retry` when the server can safely get the same request twice.
+- Headers on the client only go to the origin of `baseURL`. Never put a secret in a header if the API redirects to other domains, except in `Authorization`.
 - Functions passed to `setData` must only use their input. They can run more than once.
-- These don't exist, so don't use them: `queryKey`, `enabled`, `refetch`, `isFetching`, `onSuccess`, `mutateAsync`, `client.get()`.
+- These don't exist, so don't use them: `queryKey`, `key`, `enabled`, `refetch`, `isFetching`, `onSuccess`, `mutateAsync`, `client.get()`.
 
 ## Add an endpoint
 
@@ -30,12 +33,12 @@ export type Todo = { id: number; title: string; done: boolean }
 export const listTodos = endpoint("GET", "/todos", {
   query: type<{ page?: number }>(),
   response: type<Todo[]>(),
-  tags: ["todos"],
+  tags: ({ query }) => ["todos", "page", query?.page ?? 1],
 })
 
 export const getTodo = endpoint("GET", "/todos/:id", {
   response: type<Todo>(),
-  tags: ({ path }) => ["todos", `todo:${path.id}`],
+  tags: ({ path }) => ["todos", path.id],
 })
 
 export const addTodo = endpoint("POST", "/todos", {
@@ -47,7 +50,26 @@ export const addTodo = endpoint("POST", "/todos", {
 export const updateTodo = endpoint("PATCH", "/todos/:id", {
   body: type<{ title?: string; done?: boolean }>(),
   response: type<Todo>(),
-  invalidates: ["todos"],
+  invalidates: ({ path }) => [["todos", path.id], ["todos", "page"]],
+})
+```
+
+## Send a header that changes the answer
+
+<!-- examples/language.ts -->
+```ts
+import { createClient, endpoint, type } from "tagfetch"
+
+export const settings = { language: "en" }
+
+export const client = createClient({
+  baseURL: "https://api.example.com",
+  headers: () => ({ "Accept-Language": settings.language }),
+})
+
+export const getHelp = endpoint("GET", "/help", {
+  response: type<string>(),
+  tags: () => ["help", settings.language],
 })
 ```
 
@@ -169,7 +191,7 @@ export async function titleOf(id: number) {
 
 export async function addAndRefresh(title: string) {
   await client.fetch(addTodo, { body: { title } })
-  client.invalidate({ url: "/stats" })
+  client.invalidate(["stats"])
 }
 
 export function rename(id: number, title: string) {
@@ -229,13 +251,15 @@ export const logger = (log: (line: string) => void = console.log): Plugin => ({
 | You want | Do this |
 |---|---|
 | Load only when a value is known | Put `useQuery` in a child component, and render it once the value is there |
-| Load again by hand | `client.invalidate({ url: "/todos" })` or `client.invalidate({ tag: "todos" })` |
+| Load again by hand | `client.invalidate(["todos"])` |
 | Do something after a save | `await add.mutate({ body })` inside `try` |
-| Add a header | A plugin that passes `{ ...request, headers }` to `next` |
+| Add a header | `headers` on the client, on the endpoint, in the third argument of `client.fetch` or in the second one of `mutate`. Never in `useQuery` |
+| Ask the server every time | `freshFor: 0` on the endpoint, and `keepFor: 0` to keep nothing either |
 | Send cookies to another domain | A plugin that passes `{ ...request, credentials: "include" }` to `next` |
 
 ## Error messages
 
 - `Missing path value "id" for GET /todos/:id`: pass `{ path: { id } }`, and check that the value isn't undefined.
+- ``GET /todos needs `tags` ``: add `tags`. They are its key in the cache.
 - `... is not in allowedOrigins`: add the origin to `allowedOrigins` in `createClient`, if the app should call it.
 - `useQuery and useMutation only work inside <TagfetchProvider client={client}>`: wrap the app in the provider.

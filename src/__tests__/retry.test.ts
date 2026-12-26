@@ -1,9 +1,9 @@
 import { http, HttpResponse } from "msw/http"
 import { delay } from "msw/utils/delay"
-import { createClient, type Endpoint } from "tagfetch"
+import { createClient, endpoint, type Endpoint, type Plugin } from "tagfetch"
 import { retry } from "tagfetch/retry"
 import { beforeEach, describe, expect, vi } from "vitest"
-import { addTodo, listTodos, updateTodo } from "./endpoints.js"
+import { addTodo, listTodos } from "./endpoints.js"
 import { baseURL } from "./handlers.js"
 import { test } from "./test.js"
 
@@ -18,8 +18,9 @@ describe("what is tried again", () => {
     input: object,
     options: Parameters<typeof retry>[0],
     clock: { tick: (ms: number) => Promise<unknown> },
+    before: Plugin[] = [],
   ) {
-    const client = createClient({ baseURL, plugins: [retry(options)] })
+    const client = createClient({ baseURL, plugins: [...before, retry(options)] })
     const result = client.fetch(endpoint, input).catch((error) => error)
     let done = false
     result.then(() => (done = true))
@@ -55,12 +56,24 @@ describe("what is tried again", () => {
     expect(sent).toHaveLength(1)
   })
 
-  test("not a save, unless you add its method", async ({ server, sent, clock }) => {
+  test("a POST that reads, but never a save", async ({ server, sent, clock }) => {
     server.use(http.all(`${baseURL}/*`, () => new HttpResponse(null, { status: 500 })))
     await callUntilDone(addTodo, { body: { title: "x" } }, {}, clock)
     expect(sent).toEqual(["POST /todos"])
-    await callUntilDone(updateTodo, { path: { id: 1 }, body: {} }, { times: 1, methods: ["PATCH"] }, clock)
-    expect(sent).toEqual(["POST /todos", "PATCH /todos/1", "PATCH /todos/1"])
+    sent.length = 0
+    await callUntilDone(endpoint("POST", "/search", { tags: ["search"] }), {}, { times: 1 }, clock)
+    expect(sent).toEqual(["POST /search", "POST /search"])
+  })
+
+  test("a request that a plugin before it has built anew", async ({ server, sent, clock }) => {
+    server.use(http.get(`${baseURL}/todos`, () => new HttpResponse(null, { status: 500 })))
+    const rebuilds: Plugin = {
+      name: "rebuilds",
+      handle: ({ url, method, headers, signal, endpoint, baseURL }, next) =>
+        next({ url, method, headers, signal, endpoint, baseURL }),
+    }
+    await callUntilDone(listTodos, {}, { times: 1 }, clock, [rebuilds])
+    expect(sent).toHaveLength(2)
   })
 })
 

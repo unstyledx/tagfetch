@@ -357,7 +357,7 @@ describe("the token stays private", () => {
       }),
     )
     const { client, refresh } = setup({ token: good })
-    await expect(client.fetch(endpoint("GET", url))).rejects.toMatchObject({ status: 401 })
+    await expect(client.fetch(endpoint("GET", url, { tags: ["x"] }))).rejects.toMatchObject({ status: 401 })
     expect([...headers!.values()].join()).not.toContain(good)
     expect(refresh).not.toHaveBeenCalled()
   })
@@ -387,7 +387,7 @@ describe("the token stays private", () => {
       "Error",
       "NetworkError",
     ])
-    expect((errors[2] as Error).message).toContain('the value for the "Authorization" header')
+    expect((errors[2] as Error).message).toContain('authRefresh: the "Authorization" header has characters')
     for (const error of errors) {
       const { message, stack, cause } = error as Error
       expect(JSON.stringify([message, stack, cause, error])).not.toContain(secret)

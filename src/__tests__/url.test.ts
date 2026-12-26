@@ -5,7 +5,7 @@ import { getTodo } from "./endpoints.js"
 import { baseURL } from "./handlers.js"
 import { test } from "./test.js"
 
-const search = endpoint("GET", "/search", { query: type<Record<string, unknown>>() })
+const search = endpoint("GET", "/search", { query: type<Record<string, unknown>>(), tags: ["search"] })
 
 describe("path values", () => {
   test("a missing one is named and nothing is sent", async ({ client, sent }) => {
@@ -21,7 +21,7 @@ describe("path values", () => {
   })
 
   test("a name that every object has is still missing", async ({ client }) => {
-    const odd = endpoint("GET", "/x/:constructor")
+    const odd = endpoint("GET", "/x/:constructor", { tags: ["x"] })
     await expect(client.fetch(odd, { path: {} as never })).rejects.toThrow('Missing path value "constructor"')
   })
 
@@ -85,7 +85,7 @@ describe("query values", () => {
 })
 
 describe("other origins", () => {
-  const file = endpoint("GET", "https://files.test/:name")
+  const file = endpoint("GET", "https://files.test/:name", { tags: ["x"] })
 
   test("are refused unless they are allowed", async ({ client, server, sent }) => {
     server.use(http.get("https://files.test/a", () => HttpResponse.json("file")))
@@ -100,12 +100,12 @@ describe("other origins", () => {
 
   test("a different port or http instead of https is another origin", async ({ client }) => {
     for (const url of ["http://api.test/todos", "https://api.test:8443/todos", "https://api.test.evil.test/"]) {
-      await expect(client.fetch(endpoint("GET", url))).rejects.toThrow("not in allowedOrigins")
+      await expect(client.fetch(endpoint("GET", url, { tags: ["x"] }))).rejects.toThrow("not in allowedOrigins")
     }
   })
 
   test("a path value can't choose the host", async ({ client }) => {
-    const odd = endpoint("GET", "https://:host/todos")
+    const odd = endpoint("GET", "https://:host/todos", { tags: ["x"] })
     await expect(client.fetch(odd, { path: { host: "evil.test" } })).rejects.toThrow("not in allowedOrigins")
   })
 
@@ -119,7 +119,7 @@ describe("other origins", () => {
 
   test('a URL that starts with "//" stays on the base host', async ({ client, server, sent }) => {
     server.use(http.get(/api\.test/, () => HttpResponse.json("ok")))
-    await client.fetch(endpoint("GET", "//evil.test/todos"))
+    await client.fetch(endpoint("GET", "//evil.test/todos", { tags: ["x"] }))
     expect(sent).toEqual(["GET //evil.test/todos"])
   })
 })

@@ -1,18 +1,15 @@
 import { sleep } from "./async.js"
-import type { Method } from "./endpoint.js"
 import { NetworkError } from "./errors.js"
 import type { Plugin } from "./request.js"
 
-export function retry({ times = 2, methods = ["GET"] }: {
+export function retry({ times = 2 }: {
   /** Tries after the first one. Default: 2. */
   times?: number
-  /** Methods that are safe to send twice. Default: `["GET"]`. */
-  methods?: readonly Method[]
 } = {}): Plugin {
   return {
     name: "retry",
-    async handle(request, next) {
-      const tries = (methods as readonly string[]).includes(request.method) ? times : 0
+    async handle(request, next, reads?: boolean) {
+      const tries = reads ? times : 0
 
       for (let tried = 0; ; tried++) {
         let wait = 1000 * 2 ** tried * (0.8 + Math.random() * 0.4)

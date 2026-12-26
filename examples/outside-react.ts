@@ -14,7 +14,7 @@ export async function titleOf(id: number) {
 
 export async function addAndRefresh(title: string) {
   await client.fetch(addTodo, { body: { title } })
-  client.invalidate({ url: "/stats" })
+  client.invalidate(["stats"])
 }
 
 export function rename(id: number, title: string) {
