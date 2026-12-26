@@ -1,6 +1,6 @@
 import { abortable, after } from "./async.js"
 import { TimeoutError } from "./errors.js"
-import { httpError, type Plugin, type TagfetchRequest } from "./request.js"
+import { httpError, setHeaders, type Plugin, type TagfetchRequest } from "./request.js"
 
 type Token = string | null | undefined
 
@@ -61,15 +61,7 @@ export function authRefresh(options: {
 
   function withToken(request: TagfetchRequest, token: string): TagfetchRequest {
     const headers = new Headers(request.headers)
-    const extra = options.headers?.(token) ?? { Authorization: `Bearer ${token}` }
-    for (const [name, value] of Object.entries(extra)) {
-      try {
-        headers.set(name, value)
-      } catch {
-        // The built-in error message repeats the token.
-        throw new Error(`authRefresh: the value for the "${name}" header has characters that headers can't hold.`)
-      }
-    }
+    setHeaders(headers, "authRefresh", options.headers?.(token) ?? { Authorization: `Bearer ${token}` })
     // On a redirect to another domain, fetch drops Authorization but keeps every other header.
     return { ...request, headers, ...(options.headers && { redirect: "error" }) }
   }

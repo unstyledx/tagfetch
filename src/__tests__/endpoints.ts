@@ -4,12 +4,12 @@ import type { Todo } from "./fixtures/todos.js"
 export const listTodos = endpoint("GET", "/todos", {
   query: type<{ page?: number }>(),
   response: type<Todo[]>(),
-  tags: ["todos"],
+  tags: ({ query }) => ["todos", "page", query?.page ?? 1],
 })
 
 export const getTodo = endpoint("GET", "/todos/:id", {
   response: type<Todo>(),
-  tags: ({ path }) => ["todos", `todo:${path.id}`],
+  tags: ({ path }) => ["todos", path.id],
 })
 
 export const addTodo = endpoint("POST", "/todos", {
@@ -21,5 +21,5 @@ export const addTodo = endpoint("POST", "/todos", {
 export const updateTodo = endpoint("PATCH", "/todos/:id", {
   body: type<Partial<Omit<Todo, "id">>>(),
   response: type<Todo>(),
-  invalidates: ({ path }) => ["todos", `todo:${path.id}`],
+  invalidates: ({ path }) => [["todos", path.id], ["todos", "page"]],
 })

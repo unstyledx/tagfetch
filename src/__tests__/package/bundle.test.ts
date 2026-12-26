@@ -22,7 +22,7 @@ async function bundle(code: string) {
 const app = `
   import { createClient, endpoint } from "tagfetch"
   const client = createClient({ baseURL: "https://api.example.com" })
-  client.fetch(endpoint("GET", "/todos"))
+  client.fetch(endpoint("GET", "/todos", { tags: ["todos"] }))
 `
 
 test("an app without plugins has no plugin code and no React code in it", async () => {

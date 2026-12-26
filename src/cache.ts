@@ -1,7 +1,6 @@
 import { abortable, after } from "./async.js"
-import { assertPlainURL, type Endpoint } from "./endpoint.js"
-import type { RequestInput, Send } from "./request.js"
-import { buildURL, comparable, joinURL } from "./url.js"
+import { nameOf, type Endpoint, type Invalidated, type Tag } from "./endpoint.js"
+import type { HeaderValues, RequestInput, Send } from "./request.js"
 
 type Update = (data: any) => unknown
 type SetData = (endpoint: Endpoint, input: RequestInput, update: Update) => void
@@ -23,13 +22,11 @@ type Entry = ReturnType<typeof newEntry>
 
 const loading: EntryState = { data: undefined, error: undefined, isLoading: true }
 
-function newEntry(key: string, url: string | undefined, endpoint: Endpoint, input: RequestInput) {
+function newEntry(key: string, endpoint: Endpoint, input: RequestInput) {
   return {
     key,
-    url,
     endpoint,
     input,
-    tags: [] as readonly string[],
     state: loading,
     hasData: false,
     serverData: undefined as unknown,
@@ -42,31 +39,15 @@ function newEntry(key: string, url: string | undefined, endpoint: Endpoint, inpu
   }
 }
 
-export function createCache(
-  send: Send,
-  options: { baseURL: string; freshFor: number; keepFor: number; maxEntries: number },
-) {
+export function createCache(send: Send, options: { freshFor: number; keepFor: number; maxEntries: number }) {
   // In order of use: the first entry is the one used longest ago.
   const entries = new Map<string, Entry>()
 
-  function locate(endpoint: Endpoint, input: RequestInput) {
-    let key: unknown
-    let url: string | undefined
-    try {
-      url = comparable(buildURL(options.baseURL, endpoint, input.path))
-      key = buildURL(options.baseURL, endpoint, input.path, input.query).href
-    } catch {
-      // A schema can still turn these values into usable ones, such as a Date into text.
-      key = [endpoint.url, input]
-    }
-    return { key: JSON.stringify([key, endpoint.options.key?.(input)]), url }
-  }
-
   function open(endpoint: Endpoint, input: RequestInput): Entry {
-    const { key, url } = locate(endpoint, input)
-    const entry = entries.get(key) ?? newEntry(key, url, endpoint, input)
+    const key = keyOf(endpoint, input)
+    const entry = entries.get(key) ?? newEntry(key, endpoint, input)
     entry.endpoint = endpoint
-    entry.tags = tagsOf(endpoint.options.tags, input)
+    entry.input = input
     markUsed(entry)
     return entry
   }
@@ -81,12 +62,12 @@ export function createCache(
     for (const listener of entry.listeners) listener()
   }
 
-  function load(entry: Entry): Load {
+  function load(entry: Entry, headers?: HeaderValues): Load {
     const controller = new AbortController()
     const started: Load = {
       controller,
       waiting: 0,
-      promise: send(entry.endpoint, entry.input, controller.signal),
+      promise: send(entry.endpoint, entry.input, controller.signal, headers),
     }
     entry.load = started
     clearTimeout(entry.dropTimer)
@@ -122,17 +103,22 @@ export function createCache(
   }
 
   function reload(entry: Entry): void {
-    if (entry.stale && entry.listeners.size && !entry.changes.length && !entry.load) load(entry)
+    if (entry.stale && entry.listeners.size && !entry.changes.length && !entry.load && fitsKey(entry)) load(entry)
   }
 
-  async function read(endpoint: Endpoint, input: RequestInput, signal?: AbortSignal): Promise<unknown> {
+  async function read(
+    endpoint: Endpoint,
+    input: RequestInput,
+    signal?: AbortSignal,
+    headers?: HeaderValues,
+  ): Promise<unknown> {
     signal?.throwIfAborted()
     const entry = open(endpoint, input)
     if (isFresh(entry)) {
       dropIfUnused(entry)
       return entry.state.data
     }
-    const running = entry.load ?? load(entry)
+    const running = entry.load ?? load(entry, headers)
     running.waiting++
     try {
       return await abortable(running.promise, signal)
@@ -185,7 +171,7 @@ export function createCache(
   }
 
   const setData: SetData = (endpoint, input, update) => {
-    const entry = entries.get(locate(endpoint, input).key)
+    const entry = entries.get(keyOf(endpoint, input))
     if (!entry?.hasData) return
     entry.serverData = update(entry.serverData)
     markUsed(entry)
@@ -202,6 +188,7 @@ export function createCache(
     endpoint: Endpoint,
     input: RequestInput,
     signal = new AbortController().signal,
+    headers?: HeaderValues,
     optimistic?: Optimistic,
   ): Promise<unknown> {
     const changed: { entry: Entry; update: Update }[] = []
@@ -233,7 +220,7 @@ export function createCache(
       optimistic?.(
         {
           setData(target, targetInput, update) {
-            const entry = entries.get(locate(target, targetInput).key)
+            const entry = entries.get(keyOf(target, targetInput))
             if (settled || !entry?.hasData) return
             const data = update(entry.state.data)
             entry.changes.push(update)
@@ -245,21 +232,22 @@ export function createCache(
         },
         input,
       )
-      data = await send(endpoint, input, signal)
+      data = await send(endpoint, input, signal, headers)
     } catch (error) {
       settle(false)
       finish()
       throw error
     }
     settle(true)
-    const tags = tagsOf(endpoint.options.invalidates, input)
-    invalidateWhere((entry) => entry.tags.some((tag) => tags.includes(tag)))
+    const { invalidates = [] } = endpoint.options
+    invalidate(typeof invalidates === "function" ? invalidates(input) : invalidates)
     finish()
     return data
   }
 
-  function invalidateWhere(matches: (entry: Entry) => boolean): void {
-    for (const entry of [...entries.values()].filter(matches)) {
+  function invalidate(items: Invalidated): void {
+    const starts = items.map((item) => textOf(typeof item === "object" ? item : [item]))
+    for (const entry of [...entries.values()].filter(({ key }) => starts.some((start) => key.startsWith(start)))) {
       entry.stale = true
       const wasLoading = ignoreLoad(entry)
       reload(entry)
@@ -271,20 +259,15 @@ export function createCache(
     read,
     write,
     setData,
+    invalidate,
+    keyOf,
 
     getData(endpoint: Endpoint, input: RequestInput): unknown {
-      const entry = entries.get(locate(endpoint, input).key)
+      const entry = entries.get(keyOf(endpoint, input))
       if (!entry) return undefined
       markUsed(entry)
       dropIfUnused(entry)
       return entry.state.data
-    },
-
-    invalidate(target: { tag: string } | { url: string }): void {
-      if ("tag" in target) return invalidateWhere((entry) => entry.tags.includes(target.tag))
-      assertPlainURL(target.url)
-      const url = comparable(joinURL(options.baseURL, target.url))
-      invalidateWhere((entry) => entry.url === url)
     },
 
     clear(): void {
@@ -293,13 +276,12 @@ export function createCache(
         entry.changes = []
         entry.hasData = false
         entry.serverData = undefined
+        entry.stale = true
         setState(entry, loading)
-        if (entry.listeners.size) load(entry)
+        if (entry.listeners.size) reload(entry)
         else drop(entry)
       }
     },
-
-    keyOf: (endpoint: Endpoint, input: RequestInput): string => locate(endpoint, input).key,
 
     stateOf: (key: string): EntryState => entries.get(key)?.state ?? loading,
 
@@ -320,8 +302,25 @@ export function createCache(
   }
 }
 
-function tagsOf(tags: Endpoint["options"]["tags"], input: RequestInput): readonly string[] {
-  return typeof tags === "function" ? tags(input) : (tags ?? [])
+function keyOf(endpoint: Endpoint, input: RequestInput): string {
+  const { tags } = endpoint.options
+  const list = typeof tags === "function" ? tags(input) : tags
+  if (!list?.length) throw new Error(`${nameOf(endpoint)} needs at least one tag. Tags are its key in the cache.`)
+  return textOf(list)
+}
+
+// Text, because a Map compares lists by identity. The comma keeps `5` from being the start of `50`.
+function textOf(tags: readonly Tag[]): string {
+  return tags.map((tag) => `${typeof tag === "number" ? tag : JSON.stringify(tag)},`).join("")
+}
+
+// Tags can depend on more than the input, such as the language, and that may have changed.
+function fitsKey({ key, endpoint, input }: Entry): boolean {
+  try {
+    return keyOf(endpoint, input) === key
+  } catch {
+    return false
+  }
 }
 
 // A change may no longer fit the data once another save is undone.

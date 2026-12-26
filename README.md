@@ -2,8 +2,8 @@
 
 A small typed fetch client with a cache, plugins, token refresh and React hooks. It has no runtime dependencies.
 
-- **Define each endpoint once.** Its URL, types, tags and what it invalidates live in one place.
-- **Saves refresh the right data.** A save names tags, and everything with those tags loads again.
+- **Define each endpoint once.** Its URL, types, headers, and what it reads or invalidates live in one place.
+- **One rule for the cache.** An endpoint with `tags` reads, and the tags are its key in the cache. One without saves, and names the tags that load again.
 - **Works without React too.** Every call is a promise.
 - **You only ship what you import.** Token refresh, retry and the hooks each have their own import.
 
@@ -28,12 +28,12 @@ export type Todo = { id: number; title: string; done: boolean }
 export const listTodos = endpoint("GET", "/todos", {
   query: type<{ page?: number }>(),
   response: type<Todo[]>(),
-  tags: ["todos"],
+  tags: ({ query }) => ["todos", "page", query?.page ?? 1],
 })
 
 export const getTodo = endpoint("GET", "/todos/:id", {
   response: type<Todo>(),
-  tags: ({ path }) => ["todos", `todo:${path.id}`],
+  tags: ({ path }) => ["todos", path.id],
 })
 
 export const addTodo = endpoint("POST", "/todos", {
@@ -45,7 +45,7 @@ export const addTodo = endpoint("POST", "/todos", {
 export const updateTodo = endpoint("PATCH", "/todos/:id", {
   body: type<{ title?: string; done?: boolean }>(),
   response: type<Todo>(),
-  invalidates: ["todos"],
+  invalidates: ({ path }) => [["todos", path.id], ["todos", "page"]],
 })
 ```
 
@@ -143,7 +143,7 @@ export function Todos() {
 }
 ```
 
-After a save, the list loads again by itself, because `addTodo` invalidates `todos`.
+After a save, the list loads again by itself, because `addTodo` invalidates `todos`, and the list's tags start with it.
 
 `mutate` also returns a promise. You can ignore it and show `add.error`, or await it, and then it throws.
 
@@ -154,18 +154,38 @@ After a save, the list loads again by itself, because `addTodo` invalidates `tod
 | Option | For | What it does |
 |---|---|---|
 | `query` | all | The shape of the query values |
-| `body` | saves | The shape of the body. It is sent as JSON, except `FormData` |
+| `body` | all but GET | The shape of the body. It is sent as JSON, except `FormData` |
 | `response` | all | The shape of the response |
-| `tags` | GET | Labels for the cached data, as a list or a function of the input |
+| `tags` | reads | The key in the cache, as a list or a function of the input. A GET always needs it |
 | `invalidates` | saves | Tags that load again after a success, as a list or a function of the input |
-| `freshFor` | GET | Overrides the client's `freshFor` |
-| `keepFor` | GET | Overrides the client's `keepFor` |
+| `freshFor` | reads | Overrides the client's `freshFor` |
+| `keepFor` | reads | Overrides the client's `keepFor` |
+| `headers` | all | Headers for this endpoint, as fixed values or a function. See [Headers](#headers) |
 | `timeout` | all | Overrides the client's `timeout` |
-| `key` | GET | Extra text for the cache key |
 
 A path value is a whole piece of the URL, such as `:id` in `/todos/:id`. TypeScript reports it when one is missing. Values are encoded, so they can't change the path or the host.
 
-Give each GET URL one endpoint. Two GET endpoints with the same URL share one cache entry, unless their `key` differs.
+### Reading and saving
+
+`tags` decides, not the method:
+
+- **With `tags`, an endpoint reads.** Its answer is cached, and `useQuery` takes it. This also works for a search that is sent as a POST.
+- **Without `tags`, it saves.** Its answer is never cached, and `useMutation` takes it. `invalidates` is optional.
+
+```ts
+endpoint("POST", "/search", {
+  body: type<{ text: string }>(),
+  tags: ({ body }) => ["search", body.text],
+})
+```
+
+### Tags are the key
+
+Nothing else counts for the cache: not the URL, not the query and not the headers. So the tags must hold everything that makes the answer differ, from general to specific, such as `["todos", "page", 2]`.
+
+- **A forgotten page shows wrong data.** With only `["todos"]`, page 2 gets the answer of page 1, without an error.
+- **Two endpoints with the same tags share one entry.** Give each endpoint its own tags. With `["todos", 1]` for the first page, it would mix up with todo 1.
+- **`5` and `"5"` are different tags.** Use the type that your code passes everywhere.
 
 ## Checking data
 
@@ -219,7 +239,7 @@ export async function titleOf(id: number) {
 
 export async function addAndRefresh(title: string) {
   await client.fetch(addTodo, { body: { title } })
-  client.invalidate({ url: "/stats" })
+  client.invalidate(["stats"])
 }
 
 export function rename(id: number, title: string) {
@@ -230,7 +250,7 @@ export function rename(id: number, title: string) {
 
 `setData` changes the cache only and sends nothing.
 
-`client.fetch` returns cached data for a GET while it is fresh. Pass `{ signal }` as the third argument to cancel a call.
+`client.fetch` returns cached data while it is fresh, if the endpoint has `tags`. The third argument takes `signal`, to cancel a call, and `headers`.
 
 ## Errors
 
@@ -252,12 +272,23 @@ A call you cancel throws the standard `AbortError`. No error from tagfetch holds
 | `maxEntries` | 500 | How many responses are kept. The one used longest ago goes first. Data on screen or loading always stays |
 | `timeout` | 30 seconds | How long one try may take |
 
-- `client.invalidate({ tag: "todos" })` marks data as old. What is on screen loads again at once.
-- `client.invalidate({ url: "/todos" })` does the same for every page of a URL.
+- `client.invalidate(["todos"])` marks data as old. What is on screen loads again at once, the rest when it is used next.
 - `client.clear()` empties the cache. **Call it on logout.** What is still on screen loses its data and loads again.
 - `client.getData(endpoint, input)` and `client.setData(endpoint, input, update)` read and change cached data without a request.
 
 One response counts as one entry, however large it is. For very large responses, set `keepFor: 0` on the endpoint.
+
+`freshFor: 0` asks the server at every use. Calls at the same time still share one request, and a screen still shows the old data until the new data is there. Add `keepFor: 0` to also forget the data as soon as nothing uses it.
+
+### What a tag reloads
+
+`invalidates` and `client.invalidate` take the same list. Each item is looked up by itself and compared from the start of the tags, so the order of tags counts:
+
+```ts
+client.invalidate(["todos"]) // every list and every todo
+client.invalidate(["todos", "stats"]) // the same, and everything that starts with "stats"
+client.invalidate([["todos", 5]]) // only todo 5
+```
 
 ### Show a save before the server answers
 
@@ -282,9 +313,23 @@ export function DoneButton({ id }: { id: number }) {
 
 If the save fails, tagfetch puts the old data back and loads it again. `client.fetch` takes the same `optimistic` option as its third argument. The functions you pass to `setData` can run more than once, so they must only use their input. Each page of a list needs its own `setData`.
 
-### Headers that change the response
+## Headers
 
-Headers aren't part of the cache key. If one changes the response, add it to `key`:
+Set headers on the client, on an endpoint or on one call:
+
+```ts
+createClient({ baseURL, headers: () => ({ "Accept-Language": settings.language }) })
+endpoint("GET", "/report", { tags: ["report"], headers: { Accept: "text/csv" } })
+client.fetch(getReport, {}, { headers: { "X-Request-Id": id } })
+```
+
+- **The same header twice:** the call wins over the endpoint, and the endpoint over the client. Plugins run last, so they win over all three.
+- **Functions:** on the client and on an endpoint, a function is read again for each call that goes to the server. A repeat, by `retry` or after a token refresh, sends the same values. A call takes fixed values.
+- **`Content-Type`:** tagfetch sets it for you. Don't set it on the client, because that breaks file uploads.
+- **Other domains:** the client's headers only go to the origin of your `baseURL`. Headers of an endpoint or a call go wherever that request goes.
+- **Redirects:** fetch follows them and sends your headers along, also to another domain. It only drops `Authorization` there. Don't put a secret in another header if your API redirects to addresses you don't control.
+
+Headers don't count for the cache. If a header of the client or an endpoint changes the answer, add its value to the tags:
 
 <!-- examples/language.ts -->
 ```ts
@@ -294,23 +339,18 @@ export const settings = { language: "en" }
 
 export const client = createClient({
   baseURL: "https://api.example.com",
-  plugins: [
-    {
-      name: "language",
-      handle(request, next) {
-        const headers = new Headers(request.headers)
-        headers.set("Accept-Language", settings.language)
-        return next({ ...request, headers })
-      },
-    },
-  ],
+  headers: () => ({ "Accept-Language": settings.language }),
 })
 
 export const getHelp = endpoint("GET", "/help", {
   response: type<string>(),
-  key: () => settings.language,
+  tags: () => ["help", settings.language],
 })
 ```
+
+React doesn't notice a change of `settings.language`, so render your components again after it, for example with a `key` on your app.
+
+A header on one call can't be in the tags. On an endpoint that reads, only use it for something that leaves the answer the same, such as a request ID. Data that loads again by itself doesn't send it.
 
 ## Plugins
 
@@ -337,10 +377,10 @@ Don't change `request`. Pass a copy to `next`. It can hold any option of fetch, 
 ### `retry()`
 
 ```ts
-retry({ times: 3, methods: ["GET", "PUT"] }) // only add methods that are safe to repeat
+retry({ times: 3 })
 ```
 
-By default it tries a GET twice more, after about 1 and 2 seconds, on network errors, 429 and 5xx. It follows the server's `Retry-After`, however long that is. A server on another domain has to list that header in `Access-Control-Expose-Headers`, or the browser hides it. Timeouts and other errors are not tried again.
+It repeats endpoints that read, so those with `tags`, and never a save. By default it tries twice more, after about 1 and 2 seconds, on network errors, 429 and 5xx. It follows the server's `Retry-After`, however long that is. A server on another domain has to list that header in `Access-Control-Expose-Headers`, or the browser hides it. Timeouts and other errors are not tried again.
 
 ### `authRefresh()`
 

@@ -8,7 +8,7 @@ import { test } from "./test.js"
 
 const Todo = z.object({ id: z.number(), title: z.string(), done: z.boolean() })
 
-const getTodo = endpoint("GET", "/todos/:id", { response: Todo })
+const getTodo = endpoint("GET", "/todos/:id", { response: Todo, tags: ["todo"] })
 const addTodo = endpoint("POST", "/todos", {
   body: z.object({ title: z.string().min(1) }),
   response: Todo,
@@ -24,7 +24,7 @@ test("a wrong body stops the request", async ({ client, sent }) => {
 })
 
 test("a wrong query stops the request", async ({ client, sent }) => {
-  const list = endpoint("GET", "/todos", { query: z.object({ page: z.number() }) })
+  const list = endpoint("GET", "/todos", { query: z.object({ page: z.number() }), tags: ["todos"] })
   const error = await client.fetch(list, { query: { page: "1" as never } }).catch((error: ValidationError) => error)
 
   expect(error).toMatchObject({ name: "ValidationError", stage: "request", issues: [{ path: ["page"] }] })
@@ -42,13 +42,13 @@ test("a wrong response throws and names the endpoint and field", async ({ client
 })
 
 test("without a response schema, the parsed JSON comes back", async ({ client }) => {
-  const plain = endpoint("GET", "/todos")
+  const plain = endpoint("GET", "/todos", { tags: ["todos"] })
   await expect(client.fetch(plain)).resolves.toEqual(todos)
 })
 
 test("type<T>() doesn't check the response", async ({ client, server }) => {
   server.use(http.get(`${baseURL}/todos/1`, () => HttpResponse.json({ wrong: true })))
-  const typed = endpoint("GET", "/todos/:id", { response: type<z.infer<typeof Todo>>() })
+  const typed = endpoint("GET", "/todos/:id", { response: type<z.infer<typeof Todo>>(), tags: ["todo"] })
   await expect(client.fetch(typed, { path: { id: 1 } })).resolves.toEqual({ wrong: true })
 })
 
@@ -70,13 +70,14 @@ test("the caller gets what the schema returns, and the server gets it too", asyn
   const list = endpoint("GET", "/todos", {
     query: z.object({ page: z.number().default(1) }),
     response: z.array(Todo).transform((todos) => todos.length),
+    tags: ["todos"],
   })
   await expect(client.fetch(list, { query: {} })).resolves.toBe(2)
   expect(sent).toEqual(["GET /todos?page=1"])
 })
 
 test("a query without required values can be left out", async ({ client, sent }) => {
-  const list = endpoint("GET", "/todos", { query: z.object({ page: z.number().optional() }) })
+  const list = endpoint("GET", "/todos", { query: z.object({ page: z.number().optional() }), tags: ["todos"] })
   await client.fetch(list)
   expect(sent).toEqual(["GET /todos"])
 })

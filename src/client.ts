@@ -1,7 +1,6 @@
 import { createCache, type Optimistic } from "./cache.js"
-import type { Endpoint, InputArgs, Method } from "./endpoint.js"
-import { createSend, type RequestInput, type RequestOptions } from "./request.js"
-import { parseBaseURL } from "./url.js"
+import type { Endpoint, InputArgs, Invalidated } from "./endpoint.js"
+import { createSend, type HeaderValues, type RequestInput, type RequestOptions } from "./request.js"
 
 export type ClientOptions = RequestOptions & {
   /** Milliseconds that cached data is used without a new request. Default: 30 seconds. */
@@ -12,10 +11,12 @@ export type ClientOptions = RequestOptions & {
   maxEntries?: number
 }
 
-export type FetchOptions<M extends Method = Method, Input = any> = {
+export type FetchOptions<Kind extends "read" | "save" = "read" | "save", Input = any> = {
   /** Cancels the call, which then throws AbortError. */
   signal?: AbortSignal
-} & (M extends "GET"
+  /** Headers for this call. They win over the endpoint's and the client's. */
+  headers?: HeaderValues
+} & (Kind extends "read"
   ? { optimistic?: never }
   : {
       /** Changes cached data before the server answers. Undone if the save fails. */
@@ -23,20 +24,20 @@ export type FetchOptions<M extends Method = Method, Input = any> = {
     })
 
 export type Client = {
-  fetch<M extends Method, Input, Output>(
-    endpoint: Endpoint<M, Input, Output>,
-    ...args: InputArgs<Input, FetchOptions<M, Input>>
+  fetch<Kind extends "read" | "save", Input, Output>(
+    endpoint: Endpoint<Kind, Input, Output>,
+    ...args: InputArgs<Input, FetchOptions<Kind, Input>>
   ): Promise<Output>
 
-  invalidate(target: { tag: string } | { url: string }): void
+  invalidate(items: Invalidated): void
 
   getData<Input, Output>(
-    endpoint: Endpoint<"GET", Input, Output>,
+    endpoint: Endpoint<"read", Input, Output>,
     ...args: InputArgs<Input>
   ): Output | undefined
 
   setData<Input, Output>(
-    endpoint: Endpoint<"GET", Input, Output>,
+    endpoint: Endpoint<"read", Input, Output>,
     input: NoInfer<Input>,
     update: (data: NoInfer<Output>) => NoInfer<Output>,
   ): void
@@ -46,7 +47,6 @@ export type Client = {
 
 export function createClient(options: ClientOptions): Client {
   const cache = createCache(createSend(options), {
-    baseURL: parseBaseURL(options.baseURL),
     freshFor: options.freshFor ?? 30_000,
     keepFor: options.keepFor ?? 300_000,
     maxEntries: options.maxEntries ?? 500,
@@ -58,11 +58,11 @@ export function createClient(options: ClientOptions): Client {
     fetch: (
       endpoint: Endpoint,
       input: RequestInput = {},
-      options: { signal?: AbortSignal; optimistic?: Optimistic } = {},
+      { signal, headers, optimistic }: { signal?: AbortSignal; headers?: HeaderValues; optimistic?: Optimistic } = {},
     ) =>
-      endpoint.method === "GET"
-        ? cache.read(endpoint, input, options.signal)
-        : cache.write(endpoint, input, options.signal, options.optimistic),
+      endpoint.options.tags
+        ? cache.read(endpoint, input, signal, headers)
+        : cache.write(endpoint, input, signal, headers, optimistic),
   }
   return client as unknown as Client
 }

@@ -11,22 +11,13 @@ export function parseBaseURL(baseURL: string): string {
   return url.href.replace(/\/+$/, "")
 }
 
-// Joined as text, so a URL that starts with "//" stays on the base host.
-export function joinURL(baseURL: string, url: string): URL {
-  return new URL(url.startsWith("/") ? baseURL + url : url)
-}
-
-// Path values are encoded more strictly than the URLs that people write, such as "/users/a@b.test".
-export function comparable(url: URL): string {
-  return url.origin + url.pathname.replace(/[^\w/%.~!*'()-]/g, encodeURIComponent)
-}
-
 export function buildURL(baseURL: string, endpoint: Endpoint, path: Values = {}, query: Values = {}): URL {
   const filled = endpoint.url
     .split("/")
     .map((segment) => (segment.startsWith(":") ? pathValue(endpoint, path, segment.slice(1)) : segment))
     .join("/")
-  const url = joinURL(baseURL, filled)
+  // Joined as text, so a URL that starts with "//" stays on the base host.
+  const url = new URL(filled.startsWith("/") ? baseURL + filled : filled)
 
   for (const [name, value] of Object.entries(query)) {
     for (const item of Array.isArray(value) ? value : [value]) {

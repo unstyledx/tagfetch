@@ -7,8 +7,13 @@ type Todo = {
   title: string
 }
 
-const listTodos = endpoint("GET", "/todos", { query: type<{ page?: number }>(), response: type<Todo[]>() })
-const getTodo = endpoint("GET", "/todos/:id", { response: type<Todo>() })
+const listTodos = endpoint("GET", "/todos", {
+  query: type<{ page?: number }>(),
+  response: type<Todo[]>(),
+  tags: ({ query }) => ["todos", "page", query?.page ?? 1],
+})
+const getTodo = endpoint("GET", "/todos/:id", { response: type<Todo>(), tags: ({ path }) => ["todos", path.id] })
+const search = endpoint("POST", "/search", { body: type<string>(), response: type<Todo[]>(), tags: ["search"] })
 const addTodo = endpoint("POST", "/todos", { body: type<{ title: string }>(), response: type<Todo>() })
 
 export function Todos() {
@@ -52,6 +57,10 @@ export function Mistakes() {
   useQuery(addTodo, { body: { title: "a" } })
   // @ts-expect-error a GET doesn't save anything
   useMutation(listTodos)
+  same<Exclude<ReturnType<typeof found>["data"], undefined>, Todo[]>(true)
+  const found = () => useQuery(search, { body: "a" })
+  // @ts-expect-error a POST with tags doesn't either
+  useMutation(search)
   // @ts-expect-error the title is missing
   useMutation(addTodo).mutate({ body: {} })
   return null

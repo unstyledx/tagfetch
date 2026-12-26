@@ -1,7 +1,8 @@
+import type { HeaderValues } from "./request.js"
 import type { Schema } from "./schema.js"
 
-export type WriteMethod = "POST" | "PUT" | "PATCH" | "DELETE"
-export type Method = "GET" | WriteMethod
+type WriteMethod = "POST" | "PUT" | "PATCH" | "DELETE"
+type Method = "GET" | WriteMethod
 
 type AnySchema = Schema<any, any>
 
@@ -23,40 +24,46 @@ type InputOf<Url extends string, Query, Body> = ([PathNames<Url>] extends [never
 
 type OutputOf<Response> = Response extends Schema<any, infer Output> ? Output : unknown
 
-type Tags<Input> = readonly string[] | ((input: Input) => readonly string[])
+export type Tag = string | number
+
+export type Invalidated = readonly (Tag | readonly Tag[])[]
 
 type SharedOptions<Query, Response> = {
   /** Schema of the query values, or `type<T>()`. */
   query?: Query
   /** Schema of the response, or `type<T>()`. Default: unknown. */
   response?: Response
+  /** Headers for this endpoint. They win over the client's. A function is read again for each call. */
+  headers?: HeaderValues | (() => HeaderValues)
   /** Milliseconds before one try fails with TimeoutError. Default: the client's `timeout`. */
   timeout?: number
 }
 
+type WithBody<Body> = {
+  /** Schema of the body, or `type<T>()`. Sent as JSON, except FormData. */
+  body?: Body
+}
+
 type ReadOptions<Input, Query, Response> = SharedOptions<Query, Response> & {
-  /** Labels that `invalidates` and `client.invalidate({ tag })` refer to. */
-  tags?: Tags<Input>
-  /** Extra text for the cache key, for anything the URL does not show. */
-  key?: (input: Input) => string
+  /** The key in the cache. Holds everything that makes the answer differ, from general to specific. */
+  tags: readonly [Tag, ...Tag[]] | ((input: Input) => readonly Tag[])
   /** Milliseconds that cached data is used without a new request. Default: the client's `freshFor`. */
   freshFor?: number
   /** Milliseconds that unused data stays in the cache. Default: the client's `keepFor`. */
   keepFor?: number
 }
 
-type WriteOptions<Input, Query, Body, Response> = SharedOptions<Query, Response> & {
-  /** Schema of the body, or `type<T>()`. Sent as JSON, except FormData. */
-  body?: Body
-  /** Tags whose data loads again after a success. */
-  invalidates?: Tags<Input>
-}
+type SaveOptions<Input, Query, Body, Response> = SharedOptions<Query, Response> &
+  WithBody<Body> & {
+    /** Tags whose data loads again after a success. `["todos", 5]` as one item means only todo 5. */
+    invalidates?: Invalidated | ((input: Input) => Invalidated)
+  }
 
-export type Endpoint<M extends Method = Method, Input = any, Output = unknown> = {
-  readonly method: M
+export type Endpoint<Kind extends "read" | "save" = "read" | "save", Input = any, Output = unknown> = {
+  readonly method: Method
   readonly url: string
-  readonly options: ReadOptions<any, Schema, Schema> & WriteOptions<any, Schema, Schema, Schema>
-  readonly "~types"?: { readonly input: Input; readonly output: Output }
+  readonly options: Partial<ReadOptions<any, Schema, Schema>> & SaveOptions<any, Schema, Schema, Schema>
+  readonly "~types"?: { readonly kind: Kind; readonly input: Input; readonly output: Output }
 }
 
 export type InputArgs<Input, Options = never> = {} extends Input
@@ -66,35 +73,42 @@ export type InputArgs<Input, Options = never> = {} extends Input
 export function endpoint<
   const Url extends string,
   Query extends AnySchema | undefined = undefined,
+  Body extends AnySchema | undefined = undefined,
   Response extends AnySchema | undefined = undefined,
 >(
-  method: "GET",
+  method: WriteMethod,
   url: Url,
-  options?: ReadOptions<InputOf<Url, Query, undefined>, Query, Response>,
-): Endpoint<"GET", InputOf<Url, Query, undefined>, OutputOf<Response>>
+  options?: SaveOptions<InputOf<Url, Query, Body>, Query, Body, Response> & {
+    // Written like this, editors still show the line about `tags`.
+    [Key in keyof Pick<Endpoint["options"], "tags">]?: never
+  },
+): Endpoint<"save", InputOf<Url, Query, Body>, OutputOf<Response>>
+// Last, because TypeScript 7 only reports the errors of the last one, and forgotten tags are the likeliest.
 export function endpoint<
-  const M extends WriteMethod,
+  const M extends Method,
   const Url extends string,
   Query extends AnySchema | undefined = undefined,
-  Body extends AnySchema | undefined = undefined,
+  Body extends (M extends "GET" ? undefined : AnySchema | undefined) = undefined,
   Response extends AnySchema | undefined = undefined,
 >(
   method: M,
   url: Url,
-  options?: WriteOptions<InputOf<Url, Query, Body>, Query, Body, Response>,
-): Endpoint<M, InputOf<Url, Query, Body>, OutputOf<Response>>
+  options: ReadOptions<InputOf<Url, Query, Body>, Query, Response> & WithBody<Body> & { invalidates?: never },
+): Endpoint<"read", InputOf<Url, Query, Body>, OutputOf<Response>>
 export function endpoint(method: Method, url: string, options: Endpoint["options"] = {}): Endpoint {
-  assertPlainURL(url)
-  return { method, url, options }
-}
-
-export function assertPlainURL(url: string): void {
   if (!/^(\/|https?:\/\/)/.test(url)) {
     throw new Error(`"${url}" must start with "/" or be a full http(s) URL.`)
   }
   if (/[?#]/.test(url)) {
     throw new Error(`"${url}" must not contain "?" or "#". Put query values in \`query\`.`)
   }
+  if (method === "GET" && !options.tags) {
+    throw new Error(`GET ${url} needs \`tags\`. They are its key in the cache.`)
+  }
+  if (options.tags && options.invalidates) {
+    throw new Error(`${method} ${url} can't have both \`tags\`, for reading, and \`invalidates\`, for saving.`)
+  }
+  return { method, url, options }
 }
 
 export function nameOf(endpoint: Endpoint): string {

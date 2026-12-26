@@ -58,7 +58,7 @@ test("a script ends when its work is done, although data stays cached for 5 minu
       import { createClient, endpoint } from "tagfetch"
       const transport = async () => Response.json("hello")
       const client = createClient({ baseURL: "https://api.example.com", transport })
-      console.log(await client.fetch(endpoint("GET", "/")))
+      console.log(await client.fetch(endpoint("GET", "/", { tags: ["hello"] })))
     `,
   )
   const started = Date.now()

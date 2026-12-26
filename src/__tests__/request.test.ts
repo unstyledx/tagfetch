@@ -1,5 +1,6 @@
 import { getEventListeners } from "node:events"
 import { http, HttpResponse } from "msw/http"
+import type { SetupServer } from "msw/node"
 import { delay } from "msw/utils/delay"
 import { createClient, endpoint, HttpError, NetworkError, TimeoutError, type, type Plugin } from "tagfetch"
 import { describe, expect, vi } from "vitest"
@@ -53,13 +54,13 @@ describe("sending", () => {
       http.get(`${baseURL}/text`, () => HttpResponse.text("123")),
       http.delete(`${baseURL}/todos/1`, () => new HttpResponse(null, { status: 204 })),
     )
-    await expect(client.fetch(endpoint("GET", "/text"))).resolves.toBe("123")
+    await expect(client.fetch(endpoint("GET", "/text", { tags: ["text"] }))).resolves.toBe("123")
     await expect(client.fetch(endpoint("DELETE", "/todos/1"))).resolves.toBeUndefined()
   })
 
   test("returns text when the answer doesn't say what it is", async () => {
     const client = createClient({ baseURL, transport: async () => new Response(new Blob(["123"])) })
-    await expect(client.fetch(endpoint("GET", "/text"))).resolves.toBe("123")
+    await expect(client.fetch(endpoint("GET", "/text", { tags: ["text"] }))).resolves.toBe("123")
   })
 
   test("leaves no timer and no listener behind", async ({ clock: _ }) => {
@@ -68,6 +69,93 @@ describe("sending", () => {
     await client.fetch(addTodo, { body: { title: "Read" } }, { signal })
     expect(vi.getTimerCount()).toBe(0)
     expect(getEventListeners(signal, "abort")).toEqual([])
+  })
+})
+
+describe("headers", () => {
+  const received = (server: SetupServer) => {
+    const all: Headers[] = []
+    server.events.on("request:start", ({ request }) => void all.push(request.headers))
+    return all
+  }
+
+  test("a call wins over its endpoint, and an endpoint over the client, whatever the case", async ({ server }) => {
+    const all = received(server)
+    const client = createClient({ baseURL, headers: { "X-Who": "client", "X-Client": "1", "X-Both": "client" } })
+    const headers = { "x-who": "endpoint", "X-Endpoint": "1", "x-both": "endpoint" }
+    const add = endpoint("POST", "/todos", { body: type<{ title: string }>(), headers })
+    await client.fetch(add, { body: { title: "a" } }, { headers: { "X-WHO": "call", "X-Call": "1" } })
+    await client.fetch(endpoint("GET", "/todos", { tags: ["todos"] }), {}, { headers: { "X-Who": "call" } })
+    await client.fetch(getTodo, { path: { id: 1 } })
+    const names = ["X-Who", "X-Both", "X-Client", "X-Endpoint", "X-Call", "Content-Type"]
+    expect(all.map((headers) => names.map((name) => headers.get(name)))).toEqual([
+      ["call", "endpoint", "1", "1", "1", "application/json"],
+      ["call", "client", "1", null, null, null],
+      ["client", "client", "1", null, null, null],
+    ])
+  })
+
+  test("a function is read again for each call, and a repeat sends the same values", async ({ server }) => {
+    const all = received(server)
+    let count = 0
+    const twice: Plugin = { name: "twice", handle: (request, next) => next(request).then(() => next(request)) }
+    const client = createClient({ baseURL, plugins: [twice], headers: () => ({ "X-Client": `${++count}` }) })
+    const save = endpoint("PATCH", "/todos/1", { body: type<object>(), headers: () => ({ "X-Endpoint": `${count}` }) })
+    await client.fetch(save, { body: {} })
+    await client.fetch(save, { body: {} })
+    expect(all.map((headers) => [headers.get("X-Client"), headers.get("X-Endpoint")])).toEqual([
+      ["1", "1"], ["1", "1"], ["2", "2"], ["2", "2"],
+    ])
+  })
+
+  test("can replace the Content-Type, and a plugin has the last word", async ({ server }) => {
+    const all = received(server)
+    const last: Plugin = {
+      name: "last",
+      handle(request, next) {
+        const headers = new Headers(request.headers)
+        headers.set("X-Seen", headers.get("X-Who")!)
+        headers.set("X-Who", "plugin")
+        return next({ ...request, headers })
+      },
+    }
+    const client = createClient({ baseURL, plugins: [last] })
+    const headers = { "X-Who": "call", "Content-Type": "application/vnd.api+json" }
+    await client.fetch(addTodo, { body: { title: "a" } }, { headers })
+    expect(["X-Seen", "X-Who", "Content-Type"].map((name) => all[0]!.get(name))).toEqual([
+      "call",
+      "plugin",
+      "application/vnd.api+json",
+    ])
+  })
+
+  test.for(["https://files.test/a", "https://api.test:8443/a"] as const)(
+    "the client's don't go to %s, but the endpoint's and the call's do",
+    async (url, { server }) => {
+      const all = received(server)
+      server.use(http.get(url, () => HttpResponse.json(null)))
+      const headers = { "X-API-Key": "secret" }
+      const client = createClient({ baseURL, headers, allowedOrigins: [url] })
+      const file = endpoint("GET", url, { tags: ["file"], headers: { "X-Endpoint": "1" } })
+      await client.fetch(file, {}, { headers: { "X-Call": "1" } })
+      expect(["X-API-Key", "X-Endpoint", "X-Call"].map((name) => all[0]!.get(name))).toEqual([null, "1", "1"])
+    },
+  )
+
+  test("an undefined value is left out", async ({ client, server }) => {
+    const all = received(server)
+    const headers: { "X-Tenant"?: string } = { "X-Tenant": undefined }
+    await client.fetch(listTodos, {}, { headers: headers as Record<string, string> })
+    expect(all[0]!.has("X-Tenant")).toBe(false)
+  })
+
+  test("a value that headers can't hold isn't repeated in the error", async ({ client, sent }) => {
+    const error: Error = await client.fetch(listTodos, {}, { headers: { "X-API-Key": "secret\nx" } }).catch((e) => e)
+    expect(error.message).toBe(
+      `GET /todos: the "X-API-Key" header has characters in its name or value that headers can't hold.`,
+    )
+    expect(error.cause).toBeUndefined()
+    expect(sent).toEqual([])
   })
 })
 
@@ -142,8 +230,8 @@ describe("errors", () => {
     server.use(http.get(`${baseURL}/report`, async () => (await delay(60), HttpResponse.json("ok"))))
     const client = createClient({ baseURL, timeout: 20 })
 
-    await expect(client.fetch(endpoint("GET", "/report"))).rejects.toBeInstanceOf(TimeoutError)
-    await expect(client.fetch(endpoint("GET", "/report", { timeout: Infinity }))).resolves.toBe("ok")
+    await expect(client.fetch(endpoint("GET", "/report", { tags: ["report"] }))).rejects.toBeInstanceOf(TimeoutError)
+    await expect(client.fetch(endpoint("GET", "/report", { tags: ["report"], timeout: Infinity }))).resolves.toBe("ok")
   })
 
   test("a call you cancel throws AbortError", async ({ client, server }) => {
