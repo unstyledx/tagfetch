@@ -14,8 +14,8 @@ test.for(["README.md", "AGENTS.md"])("the examples in %s are the files that the 
   for (const { file, code } of examples) expect(code, file).toBe(read(file))
 })
 
-test("every example file is shown in README.md", () => {
-  const shown = examplesIn("README.md").map(({ file }) => file)
+test("every example file is shown in README.md or AGENTS.md", () => {
+  const shown = ["README.md", "AGENTS.md"].flatMap(examplesIn).map(({ file }) => file)
   const files = readdirSync(new URL("..", import.meta.url)).filter((name) => name !== "__tests__")
-  expect(shown.sort()).toEqual(files.map((name) => `examples/${name}`).sort())
+  expect([...new Set(shown)].sort()).toEqual(files.map((name) => `examples/${name}`).sort())
 })

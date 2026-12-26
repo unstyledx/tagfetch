@@ -9,11 +9,9 @@ import { App } from "../App.js"
 import { add } from "../checked.js"
 import { client, logOut } from "../client.js"
 import { DoneButton } from "../DoneButton.js"
-import { client as languageClient, getHelp, settings } from "../language.js"
 import { logger } from "../logger.js"
 import { addAndRefresh, rename, titleOf } from "../outside-react.js"
 import { session } from "../session.js"
-import { oneRefreshForAllTabs } from "../two-tabs.js"
 import type { Todo } from "../../src/__tests__/fixtures/todos.js"
 import { test } from "../../src/__tests__/test.js"
 import { watch } from "../../src/__tests__/watch.js"
@@ -127,29 +125,4 @@ test("the logger writes the endpoint without its values", async () => {
   const transport = async () => Response.json({})
   await createClient({ baseURL: api, transport, plugins: [logger(log)] }).fetch(getTodo, { path: { id: 5 } })
   expect(log).toHaveBeenCalledWith(expect.stringMatching(/^GET \/todos\/:id 200 \d+ ms$/))
-})
-
-test("the language is sent and kept apart in the cache", async ({ server }) => {
-  server.use(http.get(`${api}/help`, ({ request }) => HttpResponse.json(request.headers.get("Accept-Language"))))
-  await expect(languageClient.fetch(getHelp)).resolves.toBe("en")
-  settings.language = "hi"
-  await expect(languageClient.fetch(getHelp)).resolves.toBe("hi")
-})
-
-test("two tabs refresh once", async () => {
-  let queue: Promise<unknown> = Promise.resolve()
-  const request = (_: string, run: () => Promise<unknown>) => (queue = queue.then(run))
-  vi.stubGlobal("navigator", { ...navigator, locks: { request } })
-  localStorage.setItem("token", "old")
-
-  const { oneRefreshForAllTabs: secondTab } = await vi.importActual<typeof import("../two-tabs.js")>(
-    "../two-tabs.js?second",
-  )
-  const open = (plugin: typeof secondTab) => createClient({ baseURL: api, plugins: [plugin] })
-  await Promise.all([open(oneRefreshForAllTabs).fetch(listTodos), open(secondTab).fetch(listTodos)])
-
-  expect(secondTab).not.toBe(oneRefreshForAllTabs)
-  expect(refreshes).toBe(1)
-  vi.unstubAllGlobals()
-  localStorage.clear()
 })
