@@ -324,10 +324,13 @@ describe("tags that depend on more than the input", () => {
       static getDerivedStateFromError = () => ({ failed: true })
       override render = () => (this.state.failed ? "Failed" : this.props.children)
     }
-    show(client, <Boundary><Profile /></Boundary>)
+    const view = show(client, <Boundary><Profile /></Boundary>)
     await shows("en")
     user = undefined
     act(() => client.invalidate(["profile"]))
+    expect(text()).toBe("Failed")
+    view.unmount()
+    show(client, <Boundary><Profile /></Boundary>)
     expect(text()).toBe("Failed")
     vi.restoreAllMocks()
   })
@@ -430,6 +433,23 @@ describe("useMutation", () => {
     await act(async () => mutate(input, { headers: { "X-Who": "call" } }))
     await act(async () => mutate(input))
     expect(seen).toEqual(["call", "client"])
+  })
+
+  test("`invalidates` that throws shows its error, and an early change never shows", async ({ client, sent }) => {
+    const add = endpoint("POST", "/todos", {
+      invalidates: () => {
+        throw new Error("no list")
+      },
+    })
+    function Save() {
+      const save = useMutation(add, { optimistic: (cache) => cache.setData(listTodos, {}, () => []) })
+      return <button onClick={() => save.mutate()}>{`${save.isPending} ${save.error?.message}`}</button>
+    }
+    show(client, [<List key="1" />, <Save key="2" />])
+    await shows("Buy milk,Call mom false undefined")
+    click()
+    await shows("Buy milk,Call mom false no list")
+    expect(sent).toEqual(["GET /todos"])
   })
 
   test("mutate can be awaited", async ({ client, server }) => {

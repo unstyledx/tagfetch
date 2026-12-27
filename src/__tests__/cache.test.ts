@@ -215,6 +215,52 @@ describe("invalidating", () => {
     })
   })
 
+  test("a function that throws stops the save, before anything is sent or changed", async ({ client, sent }) => {
+    const screen = watch(client, listTodos)
+    await screen.shows(todos)
+    const save = endpoint("POST", "/todos", {
+      invalidates: () => {
+        throw new Error("no list")
+      },
+    })
+    const optimistic = vi.fn()
+    await expect(client.fetch(save, {}, { optimistic })).rejects.toThrow("no list")
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(optimistic).not.toHaveBeenCalled()
+    expect(sent).toEqual(["GET /todos"])
+  })
+
+  test("a list that can't be used stops the save too", async ({ client, sent }) => {
+    for (const list of [undefined, Promise.resolve(["todos"]), [["todos", 5n]]]) {
+      const save = endpoint("POST", "/todos", { invalidates: () => list as never })
+      await expect(client.fetch(save)).rejects.toThrow(TypeError)
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(sent).toEqual([])
+  })
+
+  test("a call that was cancelled before doesn't run the function", async ({ client }) => {
+    const invalidates = vi.fn(() => ["todos"])
+    const cancelled = client.fetch(endpoint("POST", "/todos", { invalidates }), {}, { signal: AbortSignal.abort() })
+    await expect(cancelled).rejects.toMatchObject({ name: "AbortError" })
+    expect(invalidates).not.toHaveBeenCalled()
+  })
+
+  test("a function runs once, before the save is sent, and the list as it was then counts", async ({ client, server, sent }) => {
+    await client.fetch(getTodo, item1)
+    const post = holdBack(server, "/todos", "post")
+    const list = [["todos", 1]]
+    const invalidates = vi.fn(() => list)
+    const saving = client.fetch(endpoint("POST", "/todos", { invalidates }))
+    expect(invalidates).toHaveBeenCalledTimes(1)
+    list[0]![1] = 2
+    await post.answer(0, {})
+    await saving
+    await client.fetch(getTodo, item1)
+    expect(invalidates).toHaveBeenCalledTimes(1)
+    expect(sent).toEqual(["GET /todos/1", "POST /todos", "GET /todos/1"])
+  })
+
   test("a save without `invalidates` reloads nothing", async ({ client, sent }) => {
     await client.fetch(listTodos)
     await client.fetch(endpoint("POST", "/todos", { body: type<{ title: string }>() }), { body: { title: "a" } })
@@ -271,133 +317,101 @@ describe("headers", () => {
     expect(sent).toEqual(["GET /todos"])
   })
 
-  describe("of a call go along when its data loads again", () => {
-    const setup = (client: Client, server: SetupServer) => {
-      const received: (string | null)[] = []
-      server.events.on("request:start", ({ request }) => void received.push(request.headers.get("X-Team")))
-      const get = (headers?: Record<string, string>) => client.fetch(getTodo, item1, { headers })
-      const reload = async () => {
-        client.invalidate(["todos"])
-        await client.fetch(getTodo, item1)
-      }
-      return { received, get, reload }
+  describe("of a call go with its one request, and the client's and the endpoint's with every request", () => {
+    const team = { "X-Team": "red" }
+    const get = endpoint("GET", "/todos/:id", { tags: ({ path }) => ["todos", path.id], headers: { "X-Endpoint": "endpoint" } })
+    const setup = (server: SetupServer) => {
+      const client = createClient({ baseURL, headers: { "X-Client": "client" } })
+      const received: (string | null)[][] = []
+      server.events.on("request:start", ({ request: { method, headers } }) => {
+        if (method === "GET") received.push(["X-Client", "X-Endpoint", "X-Team"].map((name) => headers.get(name)))
+      })
+      return { client, received }
     }
+    const [withTeam, without] = [["client", "endpoint", "red"], ["client", "endpoint", null]]
 
-    test("the newest call that gives headers wins, also when the cache answers it", async ({ client, server }) => {
-      const { received, get, reload } = setup(client, server)
-      await get({ "X-Team": "red" })
-      await get({ "X-Team": "blue" })
-      await get()
-      watch(client, getTodo, item1)
-      await reload()
-      await reload()
-      expect(received).toEqual(["red", "blue", "blue"])
+    test.for([
+      ["invalidate", (client: Client) => client.invalidate(["todos"])],
+      ["clear", (client: Client) => client.clear()],
+      ["a save", (client: Client) => client.fetch(updateTodo, { path: { id: 1 }, body: {} })],
+    ] as const)("on screen, after %s", async ([, reload], { server }) => {
+      const { client, received } = setup(server)
+      await client.fetch(get, item1, { headers: team })
+      const screen = watch(client, get, item1)
+      await reload(client)
+      await vi.waitFor(() => expect(received).toHaveLength(2))
+      await screen.shows(todos[0])
+      expect(received).toEqual([withTeam, without])
     })
 
-    test("a call without headers sends them too, until `{}` removes them", async ({ client, server }) => {
-      const { received, get, reload } = setup(client, server)
-      await get({ "X-Team": "red" })
-      await reload()
-      await get({})
-      await reload()
-      expect(received).toEqual(["red", "red", null])
+    test("when old data is used again", async ({ server, clock }) => {
+      const { client, received } = setup(server)
+      await client.fetch(get, item1, { headers: team })
+      await clock.tick(30_000)
+      await client.fetch(get, item1)
+      await clock.tick(30_000)
+      watch(client, get, item1)
+      await vi.waitFor(() => expect(received).toEqual([withTeam, without, without]))
     })
 
-    test.for(["fails", "is cancelled"] as const)("they stay for `keepFor` when the call %s", async (how, { client, server, clock }) => {
-      const { received, get } = setup(client, server)
+    test.for([
+      ["setData", (client: Client) => client.setData(get, item1, (todo) => todo)],
+      ["invalidate", (client: Client) => client.invalidate(["todos"])],
+      ["clear", (client: Client) => client.clear()],
+    ] as const)("when %s restarts the request of the call for a screen", async ([, restart], { server }) => {
+      const { client, received } = setup(server)
+      const answer = holdBack(server, "/todos/1")
+      const first = client.fetch(get, item1)
+      await answer.answer(0, todos[0])
+      await first
+      client.invalidate(["todos"])
+      client.fetch(get, item1, { headers: team }).catch(() => {})
+      watch(client, get, item1)
+      await answer.arrived(2)
+      restart(client)
+      await answer.arrived(3)
+      expect(received).toEqual([without, withTeam, without])
+    })
+
+    test.for(["fails", "is cancelled"] as const)("when the call %s and another follows", async (how, { server }) => {
+      const { client, received } = setup(server)
       const answer = holdBack(server, "/todos/1")
       const controller = new AbortController()
-      const { signal } = controller
-      const first = client.fetch(getTodo, item1, { headers: { "X-Team": "red" }, signal }).catch(() => "ended")
+      const first = client.fetch(get, item1, { headers: team, signal: controller.signal }).catch(() => "ended")
       await answer.arrived(1)
       if (how === "fails") answer.answer(0, null, 500)
       else controller.abort()
       await expect(first).resolves.toBe("ended")
-      const screen = watch(client, getTodo, item1)
-      expect(screen.state).toEqual({ data: undefined, error: undefined, isLoading: true })
-      await answer.arrived(2)
-      screen.stop()
-      await clock.tick(300_000)
-      get().catch(() => {})
-      await answer.arrived(3)
-      expect(received).toEqual(["red", "red", null])
+      const second = client.fetch(get, item1)
+      await answer.answer(1, todos[0])
+      await second
+      expect(received).toEqual([withTeam, without])
     })
 
-    test("new ones during a load count from the next load on", async ({ client, server }) => {
-      const { received, get, reload } = setup(client, server)
-      await Promise.all([get({ "X-Team": "red" }), get({ "X-Team": "blue" })])
-      await reload()
-      expect(received).toEqual(["red", "blue"])
+    test("when calls share one request, which has the headers of the first", async ({ server }) => {
+      const { client, received } = setup(server)
+      await Promise.all([client.fetch(get, item1, { headers: team }), client.fetch(get, item1, { headers: { "X-Team": "blue" } })])
+      expect(received).toEqual([withTeam])
     })
 
-    test("every way that data loads again sends them", async ({ client, server }) => {
-      const { received, get } = setup(client, server)
-      const answer = holdBack(server, "/todos/1")
-      const first = get({ "X-Team": "red" })
-      await answer.answer(0, todos[0])
-      await first
-      await client.fetch(updateTodo, { path: { id: 1 }, body: {} }) // a save that invalidates it
-      watch(client, getTodo, item1) // a screen that opens on old data
-      await answer.arrived(2)
-      client.setData(getTodo, item1, (todo) => todo) // starts the running load again
-      await answer.arrived(3)
-      expect(received).toEqual(["red", null, "red", "red"])
+    test("when a call joins the request of a screen, which stays without them", async ({ server }) => {
+      const { client, received } = setup(server)
+      watch(client, get, item1)
+      await client.fetch(get, item1, { headers: team })
+      expect(received).toEqual([without])
     })
+  })
 
-    test("a later change to the object you passed doesn't count", async ({ client, server }) => {
-      const { received, get, reload } = setup(client, server)
-      const headers = { "X-Team": "red" }
-      await get(headers)
-      headers["X-Team"] = "blue"
-      await reload()
-      expect(received).toEqual(["red", "red"])
-    })
-
-    test("`clear` keeps them for data on screen, and drops them with data that nothing uses", async ({ client, server }) => {
-      const { received, get } = setup(client, server)
-      await get({ "X-Team": "red" })
-      const screen = watch(client, getTodo, item1)
-      client.clear()
-      await screen.shows(todos[0])
-      screen.stop()
-      client.clear()
-      await get()
-      expect(received).toEqual(["red", "red", null])
-    })
-
-    test("`{}` for old data asks the server once, already without them", async ({ client, server }) => {
-      const { received, get } = setup(client, server)
-      await get({ "X-Team": "red" })
-      client.invalidate(["todos"])
-      await get({})
-      expect(received).toEqual(["red", null])
-    })
-
-    test("`{}` counts at once and sends nothing while the data is fresh, so `clear` can follow", async ({ client, server }) => {
-      const { received, get } = setup(client, server)
-      await get({ "X-Team": "red" })
-      const screen = watch(client, getTodo, item1)
-      const removing = get({})
-      client.clear()
-      await removing
-      await screen.shows(todos[0])
-      expect(received).toEqual(["red", null])
-    })
-
-    test("a wrong one fails that call only, also when the data is in the cache", async ({ client, server }) => {
-      const { received, get, reload } = setup(client, server)
-      await get({ "X-Team": "red" })
-      await expect(get({ "X-Team": "a\nb" })).rejects.toThrow('GET /todos/:id: the "X-Team" header has characters')
-      await reload()
-      expect(received).toEqual(["red", "red"])
-    })
-
-    test("other data doesn't get them", async ({ client, server }) => {
-      const { received, get } = setup(client, server)
-      await get({ "X-Team": "red" })
-      await client.fetch(getTodo, { path: { id: 2 } })
-      expect(received).toEqual(["red", null])
-    })
+  test("a wrong one fails that call only, not a screen with the same data", async ({ client, sent }) => {
+    const screen = watch(client, getTodo, item1)
+    await screen.shows(todos[0])
+    const wrong = () => client.fetch(getTodo, item1, { headers: { "X-Team": "a\nb" } })
+    await expect(wrong()).rejects.toThrow('GET /todos/:id: the "X-Team" header has characters')
+    screen.stop()
+    client.invalidate(["todos"])
+    await expect(wrong()).rejects.toThrow('GET /todos/:id: the "X-Team" header has characters')
+    expect(screen.state).toEqual({ data: todos[0], error: undefined, isLoading: false })
+    expect(sent).toEqual(["GET /todos/1"])
   })
 })
 
@@ -709,6 +723,16 @@ describe("maxEntries", () => {
       expect(cached(client, 1, 2, 3, 4)).toEqual([1, 3, 4])
     },
   )
+
+  test("a call with a wrong header leaves nothing behind that counts", async ({ server }) => {
+    server.use(anyItem)
+    const client = createClient({ baseURL, maxEntries: 2 })
+    await load(client, 1)
+    const wrong = client.fetch(item, { path: { id: 2 } }, { headers: { "X-Team": "a\nb" } })
+    await expect(wrong).rejects.toThrow("header has characters")
+    await load(client, 3)
+    expect(cached(client, 1, 3)).toEqual([1, 3])
+  })
 
   test("a call that fails doesn't push out good data", async ({ server }) => {
     server.use(http.get(`${baseURL}/items/2`, () => new HttpResponse(null, { status: 500 })), anyItem)
@@ -1110,6 +1134,15 @@ describe("tags that depend on more than the input", () => {
       screen.stop()
     }
   })
+})
+
+test("a screen that opens after a failed call starts with Loading, not with the old error", async ({ client, server, sent }) => {
+  server.use(http.get(`${baseURL}/todos`, () => new HttpResponse(null, { status: 500 }), { once: true }))
+  await expect(client.fetch(listTodos)).rejects.toMatchObject({ status: 500 })
+  const screen = watch(client, listTodos)
+  expect(screen.state).toEqual({ data: undefined, error: undefined, isLoading: true })
+  await screen.shows(todos)
+  expect(sent).toEqual(["GET /todos", "GET /todos"])
 })
 
 test("old data that failed to load again is still dropped after its time", async ({ client, server, clock }) => {

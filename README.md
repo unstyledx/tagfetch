@@ -170,7 +170,7 @@ A path value is a whole piece of the URL, such as `:id` in `/todos/:id`. TypeScr
 `tags` decides, not the method:
 
 - **With `tags`, an endpoint reads.** Its answer is cached, and `useQuery` takes it. This also works for a search that is sent as a POST.
-- **Without `tags`, it saves.** Its answer is never cached, and `useMutation` takes it. `invalidates` is optional.
+- **Without `tags`, it saves.** Its answer is never cached, and `useMutation` takes it. `invalidates` is optional. As a function, it runs before the save is sent, so a mistake in it stops the save.
 
 ```ts
 endpoint("POST", "/search", {
@@ -288,7 +288,11 @@ One response counts as one entry, however large it is. For very large responses,
 client.invalidate(["todos"]) // every list and every todo
 client.invalidate(["todos", "stats"]) // the same, and everything that starts with "stats"
 client.invalidate([["todos", 5]]) // only todo 5
+client.invalidate([[]]) // everything
+client.invalidate([]) // nothing
 ```
+
+An empty list as an item matches all tags, because every list of tags starts with nothing. So `[[]]` marks everything as old: what is on screen loads again and stays visible until the new data is in, unlike with `client.clear()`.
 
 ### Show a save before the server answers
 
@@ -328,19 +332,10 @@ add.mutate({ body: { title } }, { headers: { "Idempotency-Key": id } })
 
 - **The same header twice:** the call wins over the endpoint, and the endpoint over the client. Plugins run last, so they win over all three.
 - **Functions:** on the client and on an endpoint, a function is read again for each call that goes to the server. A repeat, by `retry` or after a token refresh, sends the same values. An endpoint's function gets the input, like `tags`. A call takes fixed values.
-- **When data loads again:** the headers you gave to `client.fetch` stay with that data in the cache and are sent again, also a value meant for one time, such as a request ID. The newest call that gives headers replaces them, also when its answer comes from the cache. Only `headers: {}` removes them. They stay as long as the data would, so for `keepFor` after its last use, also when the call failed. Data with other tags doesn't get them.
+- **When data loads again:** the headers of a `client.fetch` call go with the one request that it starts. The cache doesn't keep them. They aren't sent if the cache has the answer, or if the call joins a request that is already on its way. If the server always needs a header, put it on the endpoint.
 - **`Content-Type`:** tagfetch sets it for you. Don't set it on the client, because that breaks file uploads.
-- **Other domains:** the client's headers only go to the origin of your `baseURL`. Headers of an endpoint or a call go wherever that request goes.
+- **Other domains:** the client's headers only go to the origin of your `baseURL`. Headers of an endpoint or a call go wherever that request goes. **Take care with a plugin that changes the address:** if it sends a request on to another domain in `allowedOrigins`, the client's headers go along. If that server shouldn't get them, remove them in the plugin.
 - **Redirects:** fetch follows them and sends your headers along, also to another domain. It only drops `Authorization` there. Don't put a secret in another header if your API redirects to addresses you don't control.
-
-**On logout, remove such headers yourself,** before `client.clear()`. Data that is on screen loads again after `clear`, and it still sends them:
-
-```ts
-client.fetch(getReport, {}, { headers: {} }).catch(() => {}) // counts at once
-client.clear()
-```
-
-There is no need to wait for that call. If you do and it fails, `client.clear()` never runs. While the cached data is fresh, it sends no request. Otherwise it sends one without the old headers, or joins a request for that data that is already on its way. Do it for each input that got headers. For data that isn't on screen, `client.clear()` drops the headers together with the data.
 
 Headers don't count for the cache. If a header of the client or an endpoint changes the answer, add its value to the tags:
 

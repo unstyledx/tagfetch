@@ -114,10 +114,23 @@ describe("headers", () => {
     const twice: Plugin = { name: "twice", handle: (request, next) => next(request).then(() => next(request)) }
     const client = createClient({ baseURL, plugins: [twice], headers: () => ({ "X-Client": `${++count}` }) })
     const save = endpoint("PATCH", "/todos/1", { body: type<object>(), headers: () => ({ "X-Endpoint": `${count}` }) })
+    await client.fetch(save, { body: {} }, { headers: { "X-Call": "a" } })
     await client.fetch(save, { body: {} })
-    await client.fetch(save, { body: {} })
-    expect(all.map((headers) => [headers.get("X-Client"), headers.get("X-Endpoint")])).toEqual([
-      ["1", "1"], ["1", "1"], ["2", "2"], ["2", "2"],
+    expect(all.map((headers) => ["X-Client", "X-Endpoint", "X-Call"].map((name) => headers.get(name)))).toEqual([
+      ["1", "1", "a"], ["1", "1", "a"], ["2", "2", null], ["2", "2", null],
+    ])
+  })
+
+  test("a change of the objects right after the call doesn't count", async ({ server }) => {
+    const all = received(server)
+    const [fromClient, fromEndpoint, fromCall] = [{ "X-Client": "1" }, { "X-Endpoint": "1" }, { "X-Call": "1" }]
+    const client = createClient({ baseURL, headers: fromClient })
+    const reading = client.fetch(endpoint("GET", "/todos", { tags: ["todos"], headers: fromEndpoint }), {}, { headers: fromCall })
+    const saving = client.fetch(endpoint("PATCH", "/todos/1", { body: type<object>(), headers: fromEndpoint }), { body: {} }, { headers: fromCall })
+    fromClient["X-Client"] = fromEndpoint["X-Endpoint"] = fromCall["X-Call"] = "2"
+    await Promise.all([reading, saving])
+    expect(all.map((headers) => ["X-Client", "X-Endpoint", "X-Call"].map((name) => headers.get(name)))).toEqual([
+      ["1", "1", "1"], ["1", "1", "1"],
     ])
   })
 
@@ -154,6 +167,16 @@ describe("headers", () => {
       expect(["X-API-Key", "X-Endpoint", "X-Call"].map((name) => all[0]!.get(name))).toEqual([null, "1", "1"])
     },
   )
+
+  test("the client's go along when a plugin sends the request to another allowed domain", async ({ server }) => {
+    const all = received(server)
+    const url = "https://backup.test/todos"
+    server.use(http.get(url, () => HttpResponse.json([])))
+    const backup: Plugin = { name: "backup", handle: (request, next) => next({ ...request, url }) }
+    const client = createClient({ baseURL, allowedOrigins: [url], headers: { "X-API-Key": "key" }, plugins: [backup] })
+    await expect(client.fetch(listTodos)).resolves.toEqual([])
+    expect(all.map((headers) => headers.get("X-API-Key"))).toEqual(["key"])
+  })
 
   test("an undefined value is left out and an empty one is sent", async ({ server }) => {
     const all = received(server)

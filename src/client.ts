@@ -14,7 +14,7 @@ export type ClientOptions = RequestOptions & {
 export type FetchOptions<Kind extends "read" | "save" = "read" | "save", Input = any> = {
   /** Cancels the call, which then throws AbortError. */
   signal?: AbortSignal
-  /** Headers for this call. They win over the endpoint's and the client's, and go along when cached data loads again. */
+  /** Headers for the request of this call. They win over the endpoint's and the client's. */
   headers?: HeaderValues
 } & (Kind extends "read"
   ? { optimistic?: never }

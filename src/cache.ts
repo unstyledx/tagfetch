@@ -31,7 +31,6 @@ function newEntry(key: string, use: Use) {
     state: loading,
     hasData: false,
     serverData: undefined as unknown,
-    headers: undefined as HeaderValues | undefined,
     loadedAt: 0,
     stale: false,
     changes: [] as Update[],
@@ -62,12 +61,12 @@ export function createCache(send: Send, options: { freshFor: number; keepFor: nu
     for (const listener of entry.listeners.keys()) listener()
   }
 
-  function load(entry: Entry): Load {
+  function load(entry: Entry, headers?: HeaderValues): Load {
     const controller = new AbortController()
     const started: Load = {
       controller,
       waiting: 0,
-      promise: send(entry.use.endpoint, entry.use.input, controller.signal, entry.headers),
+      promise: send(entry.use.endpoint, entry.use.input, controller.signal, headers),
     }
     entry.load = started
     clearTimeout(entry.dropTimer)
@@ -130,15 +129,14 @@ export function createCache(send: Send, options: { freshFor: number; keepFor: nu
     headers?: HeaderValues,
   ): Promise<unknown> {
     signal?.throwIfAborted()
-    // Fails now, because a wrong header would otherwise break later loads of the same data.
+    // Fails now, because the error of a request also shows on screens with the same data.
     setHeaders(new Headers(), nameOf(endpoint), headers)
     const entry = open({ endpoint, input })
-    if (headers) entry.headers = { ...headers }
     if (isFresh(entry)) {
       dropIfUnused(entry)
       return entry.state.data
     }
-    const running = entry.load ?? load(entry)
+    const running = entry.load ?? load(entry, headers)
     running.waiting++
     try {
       return await abortable(running.promise, signal)
@@ -166,10 +164,7 @@ export function createCache(send: Send, options: { freshFor: number; keepFor: nu
   function dropIfUnused(entry: Entry): void {
     clearTimeout(entry.dropTimer)
     if (inUse(entry)) return
-    if (!entry.hasData) {
-      if (!entry.headers) return drop(entry)
-      entry.state = loading // an old error says nothing about the next load
-    }
+    if (!entry.hasData) return drop(entry)
     entry.dropTimer = after(entry.use.endpoint.options.keepFor ?? options.keepFor, () => drop(entry))
     // Otherwise a finished Node script keeps running until the timer ends.
     ;(entry.dropTimer as { unref?: () => void } | undefined)?.unref?.()
@@ -214,6 +209,10 @@ export function createCache(send: Send, options: { freshFor: number; keepFor: nu
     headers?: HeaderValues,
     optimistic?: Optimistic,
   ): Promise<unknown> {
+    signal.throwIfAborted()
+    // Before the save, because a mistake in `invalidates` would otherwise report a save that worked as failed.
+    const { invalidates = [] } = endpoint.options
+    const starts = startsOf(typeof invalidates === "function" ? invalidates(input) : invalidates)
     const changed: { entry: Entry; update: Update }[] = []
     let settled = false
 
@@ -239,7 +238,6 @@ export function createCache(send: Send, options: { freshFor: number; keepFor: nu
 
     let data: unknown
     try {
-      signal.throwIfAborted()
       optimistic?.(
         {
           setData(target, targetInput, update) {
@@ -262,14 +260,12 @@ export function createCache(send: Send, options: { freshFor: number; keepFor: nu
       throw error
     }
     settle(true)
-    const { invalidates = [] } = endpoint.options
-    invalidate(typeof invalidates === "function" ? invalidates(input) : invalidates)
+    invalidate(starts)
     finish()
     return data
   }
 
-  function invalidate(items: Invalidated): void {
-    const starts = items.map((item) => textOf([item].flat()))
+  function invalidate(starts: string[]): void {
     for (const entry of [...entries.values()].filter(({ key }) => starts.some((start) => key.startsWith(start)))) {
       entry.stale = true
       const wasLoading = ignoreLoad(entry)
@@ -282,7 +278,7 @@ export function createCache(send: Send, options: { freshFor: number; keepFor: nu
     read,
     write,
     setData,
-    invalidate,
+    invalidate: (items: Invalidated) => invalidate(startsOf(items)),
     keyOf,
 
     getData(endpoint: Endpoint, input: RequestInput): unknown {
@@ -335,6 +331,10 @@ function keyOf(endpoint: Endpoint, input: RequestInput): string {
 // Text, because a Map compares lists by identity. The comma keeps `5` from being the start of `50`.
 function textOf(tags: readonly Tag[]): string {
   return tags.map((tag) => `${typeof tag === "number" ? tag : JSON.stringify(tag)},`).join("")
+}
+
+function startsOf(items: Invalidated): string[] {
+  return items.map((item) => textOf([item].flat()))
 }
 
 // A change may no longer fit the data once another save is undone.

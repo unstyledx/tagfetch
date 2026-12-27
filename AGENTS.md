@@ -11,11 +11,11 @@ This guide belongs to the installed version. Every example that names a file is 
 - Order tags from general to specific, and give each endpoint its own: `["todos", "page", 2]` and `["todos", 5]`. Never `["todos", 2]` for a page, because that is todo 2.
 - A tag is text, a number, `true`, `false` or `null`, and `5` isn't `"5"`. Never `undefined`, so give optional values a default: `query?.page ?? 1`.
 - If a tag reads something outside the input, such as the language, call `client.invalidate` after it changes. Never put the current time or a random value in a tag. A component then fails with "Maximum update depth exceeded".
-- `invalidates` and `client.invalidate` take a list of items. `["todos", "stats"]` reloads both groups. `[["todos", 5]]` reloads only todo 5.
+- `invalidates` and `client.invalidate` take a list of items. `["todos", "stats"]` reloads both groups. `[["todos", 5]]` reloads only todo 5. As a function, `invalidates` runs before the save is sent, so it can only use the input.
 - Import plugins from their own path: `tagfetch/auth-refresh` and `tagfetch/retry`. Import hooks from `tagfetch/react`.
 - Path values go in `path`, query values in `query`, and the body in `body`. Never put `?` in an endpoint's URL.
 - Handle `isLoading` first, then `error`. After that TypeScript knows that `data` is there.
-- Call `client.clear()` on logout. It keeps the headers you gave to `client.fetch` for data that is on screen, so first call `client.fetch(endpoint, input, { headers: {} }).catch(() => {})` for each of those, without waiting.
+- Call `client.clear()` on logout.
 - Never log or store a token. Never log `request.headers`.
 - Inside `authRefresh`'s `refresh`, use plain `fetch`. A call through the same client would wait for itself.
 - Don't add 403 to `shouldRefresh`, unless the API really uses it for old tokens.
@@ -257,10 +257,11 @@ export const logger = (log: (line: string) => void = console.log): Plugin => ({
 | You want | Do this |
 |---|---|
 | Load only when a value is known | Put `useQuery` in a child component, and render it once the value is there |
-| Load again by hand | `client.invalidate(["todos"])` |
+| Load again by hand | `client.invalidate(["todos"])`, or `client.invalidate([[]])` for everything |
 | Do something after a save | `await add.mutate({ body })` inside `try` |
-| Add a header | `headers` on the client, on the endpoint, in the third argument of `client.fetch` or in the second one of `mutate`. Never in `useQuery`. The cache sends those of `client.fetch` again when that data reloads, until a newer call gives others or `headers: {}` |
+| Add a header | `headers` on the client, on the endpoint, in the third argument of `client.fetch` or in the second one of `mutate`. Never in `useQuery`. Those of a call go with its one request only, so put a header that the server always needs on the endpoint |
 | Ask the server every time | `freshFor: 0` on the endpoint, and `keepFor: 0` to keep nothing either |
+| Send a request on to another domain | A plugin that changes `url`, for an origin in `allowedOrigins`. The client's headers go along, so remove those that the other server shouldn't get |
 | Send cookies to another domain | A plugin that passes `{ ...request, credentials: "include" }` to `next` |
 
 ## Error messages
