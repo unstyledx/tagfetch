@@ -328,7 +328,7 @@ add.mutate({ body: { title } }, { headers: { "Idempotency-Key": id } })
 
 - **The same header twice:** the call wins over the endpoint, and the endpoint over the client. Plugins run last, so they win over all three.
 - **Functions:** on the client and on an endpoint, a function is read again for each call that goes to the server. A repeat, by `retry` or after a token refresh, sends the same values. An endpoint's function gets the input, like `tags`. A call takes fixed values.
-- **When data loads again:** the headers you gave to `client.fetch` stay with that data in the cache and are sent again, also a value meant for one time, such as a request ID. The newest call that gives headers replaces them, also when its answer comes from the cache. Only `headers: {}` removes them. Data with other tags doesn't get them.
+- **When data loads again:** the headers you gave to `client.fetch` stay with that data in the cache and are sent again, also a value meant for one time, such as a request ID. The newest call that gives headers replaces them, also when its answer comes from the cache. Only `headers: {}` removes them. They stay as long as the data would, so for `keepFor` after its last use, also when the call failed. Data with other tags doesn't get them.
 - **`Content-Type`:** tagfetch sets it for you. Don't set it on the client, because that breaks file uploads.
 - **Other domains:** the client's headers only go to the origin of your `baseURL`. Headers of an endpoint or a call go wherever that request goes.
 - **Redirects:** fetch follows them and sends your headers along, also to another domain. It only drops `Authorization` there. Don't put a secret in another header if your API redirects to addresses you don't control.
@@ -340,7 +340,7 @@ client.fetch(getReport, {}, { headers: {} }).catch(() => {}) // counts at once
 client.clear()
 ```
 
-There is no need to wait for that call. If you do and it fails, `client.clear()` never runs. While the cached data is fresh, it sends no request. Otherwise it sends one, without the old headers. Do it for each input that got headers. For data that isn't on screen, `client.clear()` drops the headers together with the data.
+There is no need to wait for that call. If you do and it fails, `client.clear()` never runs. While the cached data is fresh, it sends no request. Otherwise it sends one without the old headers, or joins a request for that data that is already on its way. Do it for each input that got headers. For data that isn't on screen, `client.clear()` drops the headers together with the data.
 
 Headers don't count for the cache. If a header of the client or an endpoint changes the answer, add its value to the tags:
 
@@ -398,7 +398,7 @@ Don't change `request`. Pass a copy to `next`. It can hold any option of fetch, 
 retry({ times: 3 })
 ```
 
-It repeats endpoints that read, so those with `tags`, and never a save. By default it tries twice more, after about 1 and 2 seconds, on network errors, 429 and 5xx. It follows the server's `Retry-After`, however long that is. A server on another domain has to list that header in `Access-Control-Expose-Headers`, or the browser hides it. Timeouts and other errors are not tried again.
+It repeats endpoints that read, so those with `tags`, and never a save. If your own plugin calls `retry().handle`, pass on the `next` that it got. By default it tries twice more, after about 1 and 2 seconds, on network errors, 429 and 5xx. It follows the server's `Retry-After`, however long that is. A server on another domain has to list that header in `Access-Control-Expose-Headers`, or the browser hides it. Timeouts and other errors are not tried again.
 
 ### `authRefresh()`
 

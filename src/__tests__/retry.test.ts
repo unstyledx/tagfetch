@@ -56,13 +56,22 @@ describe("what is tried again", () => {
     expect(sent).toHaveLength(1)
   })
 
-  test("a POST that reads, but never a save", async ({ server, sent, clock }) => {
+  test("any method that reads, but never a save", async ({ server, sent, clock }) => {
     server.use(http.all(`${baseURL}/*`, () => new HttpResponse(null, { status: 500 })))
     await callUntilDone(addTodo, { body: { title: "x" } }, {}, clock)
     expect(sent).toEqual(["POST /todos"])
-    sent.length = 0
-    await callUntilDone(endpoint("POST", "/search", { tags: ["search"] }), {}, { times: 1 }, clock)
-    expect(sent).toEqual(["POST /search", "POST /search"])
+    for (const method of ["POST", "PUT", "PATCH", "DELETE"] as const) {
+      sent.length = 0
+      await callUntilDone(endpoint(method, "/search", { tags: ["search"] }), {}, { times: 1 }, clock)
+      expect(sent).toEqual([`${method} /search`, `${method} /search`])
+    }
+  })
+
+  test("inside a plugin of your own", async ({ server, sent }) => {
+    server.use(http.get(`${baseURL}/todos`, () => new HttpResponse(null, { status: 500, headers: { "Retry-After": "0" } })))
+    const own: Plugin = { name: "own", handle: (request, next) => retry({ times: 1 }).handle(request, next) }
+    await expect(createClient({ baseURL, plugins: [own] }).fetch(listTodos)).rejects.toMatchObject({ status: 500 })
+    expect(sent).toHaveLength(2)
   })
 
   test("a request that a plugin before it has built anew", async ({ server, sent, clock }) => {

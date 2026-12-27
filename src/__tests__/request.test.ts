@@ -155,10 +155,11 @@ describe("headers", () => {
     },
   )
 
-  test("an undefined value is left out", async ({ client, server }) => {
+  test("an undefined value is left out and an empty one is sent", async ({ server }) => {
     const all = received(server)
-    await client.fetch(listTodos, {}, { headers: { "X-Tenant": undefined } })
-    expect(all[0]!.has("X-Tenant")).toBe(false)
+    const client = createClient({ baseURL, headers: { "X-Client": "1", "X-Empty": "1" } })
+    await client.fetch(listTodos, {}, { headers: { "X-Tenant": undefined, "X-Client": undefined, "X-Empty": "" } })
+    expect(["X-Tenant", "X-Client", "X-Empty"].map((name) => all[0]!.get(name))).toEqual([null, "1", ""])
   })
 
   test("a value that headers can't hold isn't repeated in the error", async ({ client, sent }) => {

@@ -140,6 +140,18 @@ export async function calls() {
   endpoint("GET", "/a", { tags: ["a", 1, true, false, null] })
   // @ts-expect-error an object can't be a tag
   endpoint("GET", "/a", { tags: ["a", { page: 1 }] })
+  // @ts-expect-error JSON can't hold it
+  endpoint("GET", "/a", { tags: ["a", 1n] })
+  // @ts-expect-error a date has to be text
+  endpoint("GET", "/a", { tags: ["a", new Date()] })
+  // @ts-expect-error the same goes for what a save invalidates
+  endpoint("POST", "/a", { invalidates: ["a", new Date()] })
+  // @ts-expect-error also inside an item
+  endpoint("POST", "/a", { invalidates: [["a", { page: 1 }]] })
+  // @ts-expect-error also from a function
+  endpoint("POST", "/a", { invalidates: () => [["a", { page: 1 }]] })
+  // @ts-expect-error a save isn't kept
+  endpoint("POST", "/a", { keepFor: 1 })
   // @ts-expect-error the endpoint's headers can't be waited for either
   endpoint("GET", "/a", { tags: ["a"], headers: async () => ({ "X-A": "1" }) })
   // @ts-expect-error a page that can be missing needs a default
@@ -154,6 +166,10 @@ export async function calls() {
   endpoint("POST", "/a", { headers: { "X-A": 1 } })
   // @ts-expect-error a header is text
   createClient({ baseURL: "https://a.b", headers: { "X-A": 1 } })
+  // @ts-expect-error a Headers object would send nothing
+  createClient({ baseURL: "https://a.b", headers: new Headers() })
+  // @ts-expect-error the client's function gets no input
+  createClient({ baseURL: "https://a.b", headers: (input: object) => ({ "X-A": String(input) }) })
   // @ts-expect-error the headers can't be waited for
   createClient({ baseURL: "https://a.b", headers: async () => ({ "X-A": "1" }) })
   const readonlyTags: readonly string[] = ["a"]
@@ -206,6 +222,10 @@ export async function calls() {
   client.invalidate("todos")
   // @ts-expect-error it needs a list
   client.invalidate({ tag: "todos" })
+  // @ts-expect-error `clear` is for everything
+  client.invalidate()
+  // @ts-expect-error a date has to be text
+  client.invalidate([["todos", new Date()]])
 }
 
 declare const dateSchema: Schema<string, Date>

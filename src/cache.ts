@@ -18,17 +18,16 @@ type Load = {
   waiting: number
 }
 
-type Use = { readonly endpoint: Endpoint; readonly input: RequestInput }
+export type Use = { endpoint: Endpoint; input: RequestInput }
 
 type Entry = ReturnType<typeof newEntry>
 
 const loading: EntryState = { data: undefined, error: undefined, isLoading: true }
 
-function newEntry(key: string, endpoint: Endpoint, input: RequestInput) {
+function newEntry(key: string, use: Use) {
   return {
     key,
-    endpoint,
-    input,
+    use,
     state: loading,
     hasData: false,
     serverData: undefined as unknown,
@@ -46,16 +45,15 @@ export function createCache(send: Send, options: { freshFor: number; keepFor: nu
   // In order of use: the first entry is the one used longest ago.
   const entries = new Map<string, Entry>()
 
-  function open(endpoint: Endpoint, input: RequestInput, key = keyOf(endpoint, input)): Entry {
-    const entry = entries.get(key) ?? newEntry(key, endpoint, input)
-    entry.endpoint = endpoint
-    entry.input = input
+  function open(use: Use, key = keyOf(use.endpoint, use.input)): Entry {
+    const entry = entries.get(key) ?? newEntry(key, use)
+    entry.use = use
     markUsed(entry)
     return entry
   }
 
   function isFresh(entry: Entry): boolean {
-    const freshFor = entry.endpoint.options.freshFor ?? options.freshFor
+    const freshFor = entry.use.endpoint.options.freshFor ?? options.freshFor
     return entry.hasData && !entry.stale && Date.now() - entry.loadedAt < freshFor
   }
 
@@ -69,7 +67,7 @@ export function createCache(send: Send, options: { freshFor: number; keepFor: nu
     const started: Load = {
       controller,
       waiting: 0,
-      promise: send(entry.endpoint, entry.input, controller.signal, entry.headers),
+      promise: send(entry.use.endpoint, entry.use.input, controller.signal, entry.headers),
     }
     entry.load = started
     clearTimeout(entry.dropTimer)
@@ -92,6 +90,7 @@ export function createCache(send: Send, options: { freshFor: number; keepFor: nu
         if (entry.load !== started) return
         entry.load = undefined
         setState(entry, { data: entry.state.data, error, isLoading: false })
+        dropIfUnused(entry)
       },
     )
     return started
@@ -107,9 +106,19 @@ export function createCache(send: Send, options: { freshFor: number; keepFor: nu
   function reload(entry: Entry): void {
     const uses = [...entry.listeners.values()]
     if (!entry.stale || !uses.length || entry.load) return
-    const fits = (use: Use) => fitsKey(entry.key, use)
-    const use = [entry, ...uses].find(fits)
-    if (use && !entry.changes.length) load(Object.assign(entry, { endpoint: use.endpoint, input: use.input }))
+    // Tags can depend on more than the input, such as the language, and that may have changed.
+    const fits = ({ endpoint, input }: Use) => {
+      try {
+        return keyOf(endpoint, input) === entry.key
+      } catch {
+        return false
+      }
+    }
+    const use = [entry.use, ...uses].find(fits)
+    if (use && !entry.changes.length) {
+      entry.use = use
+      load(entry)
+    }
     // Renders the components, which then read their tags again and move to another entry.
     if (!uses.every(fits)) setState(entry, { ...entry.state })
   }
@@ -123,7 +132,7 @@ export function createCache(send: Send, options: { freshFor: number; keepFor: nu
     signal?.throwIfAborted()
     // Fails now, because a wrong header would otherwise break later loads of the same data.
     setHeaders(new Headers(), nameOf(endpoint), headers)
-    const entry = open(endpoint, input)
+    const entry = open({ endpoint, input })
     if (headers) entry.headers = { ...headers }
     if (isFresh(entry)) {
       dropIfUnused(entry)
@@ -157,8 +166,11 @@ export function createCache(send: Send, options: { freshFor: number; keepFor: nu
   function dropIfUnused(entry: Entry): void {
     clearTimeout(entry.dropTimer)
     if (inUse(entry)) return
-    if (!entry.hasData) return drop(entry)
-    entry.dropTimer = after(entry.endpoint.options.keepFor ?? options.keepFor, () => drop(entry))
+    if (!entry.hasData) {
+      if (!entry.headers) return drop(entry)
+      entry.state = loading // an old error says nothing about the next load
+    }
+    entry.dropTimer = after(entry.use.endpoint.options.keepFor ?? options.keepFor, () => drop(entry))
     // Otherwise a finished Node script keeps running until the timer ends.
     ;(entry.dropTimer as { unref?: () => void } | undefined)?.unref?.()
     makeRoom()
@@ -296,10 +308,10 @@ export function createCache(send: Send, options: { freshFor: number; keepFor: nu
 
     stateOf: (key: string): EntryState => entries.get(key)?.state ?? loading,
 
-    subscribe(key: string, endpoint: Endpoint, input: RequestInput, listener: () => void): () => void {
-      const entry = open(endpoint, input, key)
+    subscribe(key: string, use: Use, listener: () => void): () => void {
+      const entry = open(use, key)
       clearTimeout(entry.dropTimer)
-      entry.listeners.set(listener, { endpoint, input })
+      entry.listeners.set(listener, use)
       if (!isFresh(entry)) entry.stale = true
       reload(entry)
       makeRoom()
@@ -323,15 +335,6 @@ function keyOf(endpoint: Endpoint, input: RequestInput): string {
 // Text, because a Map compares lists by identity. The comma keeps `5` from being the start of `50`.
 function textOf(tags: readonly Tag[]): string {
   return tags.map((tag) => `${typeof tag === "number" ? tag : JSON.stringify(tag)},`).join("")
-}
-
-// Tags can depend on more than the input, such as the language, and that may have changed.
-function fitsKey(key: string, { endpoint, input }: Use): boolean {
-  try {
-    return keyOf(endpoint, input) === key
-  } catch {
-    return false
-  }
 }
 
 // A change may no longer fit the data once another save is undone.

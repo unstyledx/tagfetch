@@ -1,7 +1,7 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react"
 import { http, HttpResponse } from "msw/http"
 import type { SetupServer } from "msw/node"
-import { StrictMode, useEffect, version, type ReactNode } from "react"
+import { Component, StrictMode, useEffect, version, type ReactNode } from "react"
 import { createClient, endpoint, HttpError, type, type Client } from "tagfetch"
 import { TagfetchProvider, useMutation, useQuery } from "tagfetch/react"
 import { afterEach, describe, expect, vi } from "vitest"
@@ -111,6 +111,7 @@ describe("useQuery", () => {
     view.unmount()
     show(client, <List />)
     expect(text()).toBe("Buy milk,Call mom ")
+    await new Promise((resolve) => setTimeout(resolve, 20))
     expect(sent).toHaveLength(1)
   })
 
@@ -125,7 +126,7 @@ describe("useQuery", () => {
     expect(sent).toHaveLength(1)
   })
 
-  test("another input with the same tags keeps the data, without a new request or a loop", async ({ client, sent }) => {
+  test("another input with the same tags keeps the data without a request or a loop, and a reload uses it", async ({ client, sent }) => {
     const forgetful = endpoint("GET", "/todos/:id", { response: type<Todo>(), tags: ["todo"] })
     const renders = vi.fn()
     function Page({ id }: { id: number }) {
@@ -146,6 +147,9 @@ describe("useQuery", () => {
     expect(text()).toBe("Buy milk")
     expect(renders).toHaveBeenCalledTimes(1)
     expect(sent).toEqual(["GET /todos/1"])
+    act(() => client.invalidate(["todo"]))
+    await shows("Call mom")
+    expect(sent).toEqual(["GET /todos/1", "GET /todos/2"])
   })
 
   test("reads with a POST too", async ({ client, server, sent }) => {
@@ -286,6 +290,48 @@ describe("tags that depend on more than the input", () => {
     await shows("hi en hi ")
   })
 
+  test.for(["invalidate", "clear"] as const)("%s uses the newest input of a component whose tags didn't change with it", async (how, { server, sent }) => {
+    const { client, settings } = setup(server)
+    const page = endpoint("GET", "/help", {
+      query: type<{ language?: string }>(),
+      response: type<string>(),
+      tags: ({ query }) => ["help", query?.language ?? settings.language],
+      headers: ({ query }) => (query?.language ? { "Accept-Language": query.language } : {}),
+    })
+    const Page = ({ language }: { language?: string }) => useQuery(page, { query: { language } }).data ?? "Loading"
+    const inside = (language?: string) => (
+      <TagfetchProvider client={client}>
+        <Page language={language} />
+      </TagfetchProvider>
+    )
+    const view = render(inside())
+    await shows("en")
+    view.rerender(inside("en"))
+    settings.language = "hi"
+    act(() => (how === "clear" ? client.clear() : client.invalidate(["help"])))
+    await vi.waitFor(() => expect(sent).toEqual(["GET /help", "GET /help?language=en"]))
+    await shows("en")
+  })
+
+  test("tags that throw reach the error boundary", async ({ server }) => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const { client } = setup(server)
+    let user: { name: string } | undefined = { name: "Mia" }
+    const profile = endpoint("GET", "/help", { response: type<string>(), tags: () => ["profile", user!.name] })
+    const Profile = () => useQuery(profile).data ?? "Loading"
+    class Boundary extends Component<{ children: ReactNode }> {
+      override state = { failed: false }
+      static getDerivedStateFromError = () => ({ failed: true })
+      override render = () => (this.state.failed ? "Failed" : this.props.children)
+    }
+    show(client, <Boundary><Profile /></Boundary>)
+    await shows("en")
+    user = undefined
+    act(() => client.invalidate(["profile"]))
+    expect(text()).toBe("Failed")
+    vi.restoreAllMocks()
+  })
+
   test("without a change, `invalidate` only renders for the new data", async ({ server }) => {
     const { client, help } = setup(server)
     const Counted = vi.fn(() => useQuery(help).data ?? "Loading")
@@ -377,15 +423,12 @@ describe("useMutation", () => {
         return HttpResponse.json({})
       }),
     )
-    let add!: { mutate: (input: { body: { title: string } }, options?: { headers?: Record<string, string> }) => unknown }
-    function Save() {
-      add = useMutation(addTodo)
-      return null
-    }
-    show(createClient({ baseURL, headers: { "X-Who": "client" } }), <Save />)
+    const client = createClient({ baseURL, headers: { "X-Who": "client" } })
+    const wrapper = (props: { children: ReactNode }) => <TagfetchProvider client={client} {...props} />
+    const { mutate } = renderHook(() => useMutation(addTodo), { wrapper }).result.current
     const input = { body: { title: "Read" } }
-    await act(async () => add.mutate(input, { headers: { "X-Who": "call" } }))
-    await act(async () => add.mutate(input))
+    await act(async () => mutate(input, { headers: { "X-Who": "call" } }))
+    await act(async () => mutate(input))
     expect(seen).toEqual(["call", "client"])
   })
 

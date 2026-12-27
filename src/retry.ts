@@ -1,6 +1,6 @@
 import { sleep } from "./async.js"
 import { NetworkError } from "./errors.js"
-import type { Plugin } from "./request.js"
+import type { Next, Plugin } from "./request.js"
 
 export function retry({ times = 2 }: {
   /** Tries after the first one. Default: 2. */
@@ -8,8 +8,8 @@ export function retry({ times = 2 }: {
 } = {}): Plugin {
   return {
     name: "retry",
-    async handle(request, next, reads?: boolean) {
-      const tries = reads ? times : 0
+    async handle(request, next: Next & { reads?: boolean }) {
+      const tries = next.reads ? times : 0
 
       for (let tried = 0; ; tried++) {
         let wait = 1000 * 2 ** tried * (0.8 + Math.random() * 0.4)

@@ -58,7 +58,7 @@ export function createClient(options: ClientOptions): Client {
     fetch: (
       endpoint: Endpoint,
       input: RequestInput = {},
-      { signal, headers, optimistic }: { signal?: AbortSignal; headers?: HeaderValues; optimistic?: Optimistic } = {},
+      { signal, headers, optimistic }: Pick<FetchOptions, "signal" | "headers"> & { optimistic?: Optimistic } = {},
     ) =>
       endpoint.options.tags
         ? cache.read(endpoint, input, signal, headers)

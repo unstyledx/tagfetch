@@ -2,13 +2,14 @@ import {
   createContext,
   createElement,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
   type ReactNode,
 } from "react"
-import type { createCache } from "./cache.js"
+import type { createCache, Use } from "./cache.js"
 import type { Client, FetchOptions } from "./client.js"
 import type { Endpoint, InputArgs } from "./endpoint.js"
 
@@ -37,10 +38,12 @@ export function useQuery<Input, Output>(
   const input = args[0] ?? {}
   const key = client.keyOf(endpoint, input)
   // `key` stands for the endpoint and input, which are often new objects on every render.
-  const { subscribe, getSnapshot } = useMemo(() => {
+  const { use, subscribe, getSnapshot } = useMemo(() => {
+    const use: Use = { endpoint, input }
     let shown = { state: client.stateOf(key) }
     return {
-      subscribe: (listener: () => void) => client.subscribe(key, endpoint, input, listener),
+      use,
+      subscribe: (listener: () => void) => client.subscribe(key, use, listener),
       // A new object for every key. React would skip a move between two entries that are both still loading.
       getSnapshot() {
         const state = client.stateOf(key)
@@ -49,6 +52,8 @@ export function useQuery<Input, Output>(
       },
     }
   }, [client, key])
+  // The input can change without the key, and the next load needs the newest one.
+  useEffect(() => void Object.assign(use, { endpoint, input }))
   return useSyncExternalStore(subscribe, getSnapshot).state as QueryResult<Output>
 }
 

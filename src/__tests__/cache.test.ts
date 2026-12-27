@@ -100,6 +100,7 @@ describe("freshness", () => {
     await client.fetch(listTodos)
     watch(client, listTodos)
     await client.fetch(listTodos)
+    await new Promise((resolve) => setTimeout(resolve, 20))
     expect(sent).toHaveLength(1)
   })
 
@@ -183,7 +184,7 @@ describe("invalidating", () => {
 
   describe("compares each item from the start of the tags", () => {
     const lists = [["todos"], ["todos", 5], ["todos", "5"], ["todos", 5, "notes"], ["done", "todos"], ["stats"], ["todos", 50], ["todos", true], [null]] as const
-    const allTodos = [["todos"], ["todos", 5], ["todos", "5"], ["todos", 5, "notes"], ["todos", 50], ["todos", true]] as const
+    const allTodos = lists.filter(([first]) => first === "todos")
     test.for([
       { items: ["todos"], reloads: allTodos },
       { items: [["todos"]], reloads: allTodos },
@@ -255,6 +256,21 @@ describe("headers", () => {
     expect(fromEndpoint).toHaveBeenCalledTimes(1)
   })
 
+  test("a function that throws fails the call with its own error, and undoes an early change", async ({ client, sent }) => {
+    const headers = () => {
+      throw new Error("no team")
+    }
+    await client.fetch(listTodos)
+    const read = endpoint("GET", "/a", { tags: ["a"], headers })
+    const save = endpoint("POST", "/a", { headers })
+    await expect(client.fetch(read)).rejects.toThrow("no team")
+    const saving = client.fetch(save, {}, { optimistic: (cache) => cache.setData(listTodos, {}, () => []) })
+    expect(client.getData(listTodos)).toEqual([])
+    await expect(saving).rejects.toThrow("no team")
+    expect(client.getData(listTodos)).toEqual(todos)
+    expect(sent).toEqual(["GET /todos"])
+  })
+
   describe("of a call go along when its data loads again", () => {
     const setup = (client: Client, server: SetupServer) => {
       const received: (string | null)[] = []
@@ -287,6 +303,47 @@ describe("headers", () => {
       expect(received).toEqual(["red", "red", null])
     })
 
+    test.for(["fails", "is cancelled"] as const)("they stay for `keepFor` when the call %s", async (how, { client, server, clock }) => {
+      const { received, get } = setup(client, server)
+      const answer = holdBack(server, "/todos/1")
+      const controller = new AbortController()
+      const { signal } = controller
+      const first = client.fetch(getTodo, item1, { headers: { "X-Team": "red" }, signal }).catch(() => "ended")
+      await answer.arrived(1)
+      if (how === "fails") answer.answer(0, null, 500)
+      else controller.abort()
+      await expect(first).resolves.toBe("ended")
+      const screen = watch(client, getTodo, item1)
+      expect(screen.state).toEqual({ data: undefined, error: undefined, isLoading: true })
+      await answer.arrived(2)
+      screen.stop()
+      await clock.tick(300_000)
+      get().catch(() => {})
+      await answer.arrived(3)
+      expect(received).toEqual(["red", "red", null])
+    })
+
+    test("new ones during a load count from the next load on", async ({ client, server }) => {
+      const { received, get, reload } = setup(client, server)
+      await Promise.all([get({ "X-Team": "red" }), get({ "X-Team": "blue" })])
+      await reload()
+      expect(received).toEqual(["red", "blue"])
+    })
+
+    test("every way that data loads again sends them", async ({ client, server }) => {
+      const { received, get } = setup(client, server)
+      const answer = holdBack(server, "/todos/1")
+      const first = get({ "X-Team": "red" })
+      await answer.answer(0, todos[0])
+      await first
+      await client.fetch(updateTodo, { path: { id: 1 }, body: {} }) // a save that invalidates it
+      watch(client, getTodo, item1) // a screen that opens on old data
+      await answer.arrived(2)
+      client.setData(getTodo, item1, (todo) => todo) // starts the running load again
+      await answer.arrived(3)
+      expect(received).toEqual(["red", null, "red", "red"])
+    })
+
     test("a later change to the object you passed doesn't count", async ({ client, server }) => {
       const { received, get, reload } = setup(client, server)
       const headers = { "X-Team": "red" }
@@ -308,17 +365,6 @@ describe("headers", () => {
       expect(received).toEqual(["red", "red", null])
     })
 
-    test("`{}` removes them before `clear`, without a request while the data is fresh", async ({ client, server }) => {
-      const { received, get } = setup(client, server)
-      await get({ "X-Team": "red" })
-      const screen = watch(client, getTodo, item1)
-      await get({})
-      expect(received).toEqual(["red"])
-      client.clear()
-      await screen.shows(todos[0])
-      expect(received).toEqual(["red", null])
-    })
-
     test("`{}` for old data asks the server once, already without them", async ({ client, server }) => {
       const { received, get } = setup(client, server)
       await get({ "X-Team": "red" })
@@ -327,7 +373,7 @@ describe("headers", () => {
       expect(received).toEqual(["red", null])
     })
 
-    test("`{}` counts at once, so `clear` can follow without waiting", async ({ client, server }) => {
+    test("`{}` counts at once and sends nothing while the data is fresh, so `clear` can follow", async ({ client, server }) => {
       const { received, get } = setup(client, server)
       await get({ "X-Team": "red" })
       const screen = watch(client, getTodo, item1)
@@ -1016,7 +1062,7 @@ describe("optimistic", () => {
 test("an empty list of tags is a mistake, also when a function returns it", async ({ client, sent }) => {
   for (const tags of [[] as never, () => []]) {
     await expect(client.fetch(endpoint("GET", "/items/:id", { tags }), item1)).rejects.toThrow(
-      "GET /items/:id needs at least one tag",
+      "GET /items/:id needs at least one tag. Tags are its key in the cache.",
     )
   }
   const save = endpoint("POST", "/items") as Endpoint<any>
@@ -1064,6 +1110,15 @@ describe("tags that depend on more than the input", () => {
       screen.stop()
     }
   })
+})
+
+test("old data that failed to load again is still dropped after its time", async ({ client, server, clock }) => {
+  await client.fetch(listTodos)
+  await clock.tick(30_000)
+  server.use(http.get(`${baseURL}/todos`, () => new HttpResponse(null, { status: 500 })))
+  await expect(client.fetch(listTodos)).rejects.toMatchObject({ status: 500 })
+  await clock.tick(300_000)
+  expect(client.getData(listTodos)).toBeUndefined()
 })
 
 test("a forgotten page shows the data that is there, and a reload uses the newest input", async ({ client, sent }) => {

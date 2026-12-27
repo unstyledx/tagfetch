@@ -65,6 +65,11 @@ export function Mistakes() {
   useQuery(getTodo, { path: { id: 1 } }, { headers: { "X-A": "1" } })
   // @ts-expect-error a header is text
   useMutation(addTodo).mutate({ body: { title: "a" } }, { headers: { "X-A": 1 } })
+  useMutation(addTodo).mutate({ body: { title: "a" } }, {})
+  // @ts-expect-error a save on screen can't be cancelled
+  useMutation(addTodo).mutate({ body: { title: "a" } }, { signal: new AbortController().signal })
+  // @ts-expect-error headers belong to each call
+  useMutation(addTodo, { headers: { "X-A": "1" } })
   // @ts-expect-error `optimistic` belongs to useMutation
   useMutation(addTodo).mutate({ body: { title: "a" } }, { optimistic: () => {} })
   // @ts-expect-error the title is missing

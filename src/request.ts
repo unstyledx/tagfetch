@@ -55,12 +55,12 @@ export function createSend(options: RequestOptions): Send {
   const baseURL = parseBaseURL(options.baseURL)
   const origins = new Set([baseURL, ...(options.allowedOrigins ?? [])].map((url) => new URL(url).origin))
 
-  function runPlugins(index: number, request: TagfetchRequest, timeout: number, reads: boolean): Promise<Response> {
-    // `reads` tells `retry` that the call only reads. The public type leaves it out.
-    const plugin: { handle(...call: [...Parameters<Plugin["handle"]>, boolean]): Promise<Response> } | undefined =
-      plugins[index]
-    if (!plugin) return attempt(request, timeout)
-    return plugin.handle(request, (changed) => runPlugins(index + 1, changed, timeout, reads), reads)
+  function runPlugins(index: number, request: TagfetchRequest, shapes: Endpoint["options"]): Promise<Response> {
+    const plugin = plugins[index]
+    if (!plugin) return attempt(request, shapes.timeout ?? options.timeout ?? 30_000)
+    const next: Next = (changed) => runPlugins(index + 1, changed, shapes)
+    // `reads` is for `retry`. The public type leaves it out.
+    return plugin.handle(request, Object.assign(next, { reads: !!shapes.tags }))
   }
 
   async function attempt(request: TagfetchRequest, timeout: number): Promise<Response> {
@@ -121,7 +121,7 @@ export function createSend(options: RequestOptions): Send {
       body: isForm ? body : JSON.stringify(body),
     }
 
-    const response = await runPlugins(0, request, shapes.timeout ?? options.timeout ?? 30_000, !!shapes.tags)
+    const response = await runPlugins(0, request, shapes)
     if (!response.ok) throw await httpError(name, response)
     const text = await response.text()
     let data: unknown
