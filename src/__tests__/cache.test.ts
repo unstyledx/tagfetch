@@ -124,6 +124,11 @@ describe("freshness", () => {
     expect(screen.state.data).toBe(2)
   })
 
+  test("a call that was cancelled before throws, also when the cache has the answer", async ({ client }) => {
+    await client.fetch(listTodos)
+    await expect(client.fetch(listTodos, {}, { signal: AbortSignal.abort() })).rejects.toMatchObject({ name: "AbortError" })
+  })
+
   test("failed calls and wrong data are never cached", async ({ client, server, sent }) => {
     server.use(http.get(`${baseURL}/items/1`, () => new HttpResponse(null, { status: 500 }), { once: true }), anyItem)
     await expect(client.fetch(item, item1)).rejects.toMatchObject({ status: 500 })
@@ -402,16 +407,81 @@ describe("headers", () => {
     })
   })
 
-  test("a wrong one fails that call only, not a screen with the same data", async ({ client, sent }) => {
-    const screen = watch(client, getTodo, item1)
-    await screen.shows(todos[0])
-    const wrong = () => client.fetch(getTodo, item1, { headers: { "X-Team": "a\nb" } })
-    await expect(wrong()).rejects.toThrow('GET /todos/:id: the "X-Team" header has characters')
-    screen.stop()
-    client.invalidate(["todos"])
-    await expect(wrong()).rejects.toThrow('GET /todos/:id: the "X-Team" header has characters')
-    expect(screen.state).toEqual({ data: todos[0], error: undefined, isLoading: false })
-    expect(sent).toEqual(["GET /todos/1"])
+  describe("a wrong one on a call", () => {
+    const wrong = { headers: { "X-Team": "a\nb" } }
+
+    test("doesn't matter when the cache has the answer", async ({ client, sent }) => {
+      const screen = watch(client, getTodo, item1)
+      await screen.shows(todos[0])
+      await expect(client.fetch(getTodo, item1, wrong)).resolves.toEqual(todos[0])
+      screen.stop()
+      await expect(client.fetch(getTodo, item1, wrong)).resolves.toEqual(todos[0])
+      expect(sent).toEqual(["GET /todos/1"])
+    })
+
+    test("doesn't matter when the call joins a request, of a screen or of another call", async ({ client, sent }) => {
+      const screen = watch(client, getTodo, item1)
+      await expect(client.fetch(getTodo, item1, wrong)).resolves.toEqual(todos[0])
+      expect(screen.state).toEqual({ data: todos[0], error: undefined, isLoading: false })
+      const first = client.fetch(listTodos)
+      await expect(client.fetch(listTodos, {}, wrong)).resolves.toEqual(todos)
+      await first
+      expect(sent).toEqual(["GET /todos/1", "GET /todos"])
+    })
+
+    test("fails the call that has to send a request, but not a screen with the same data", async ({ client, sent, clock }) => {
+      const message = 'GET /todos/:id: the "X-Team" header has characters'
+      await expect(client.fetch(getTodo, item1, wrong)).rejects.toThrow(message)
+      const screen = watch(client, getTodo, item1)
+      await screen.shows(todos[0])
+      await clock.tick(30_000)
+      await expect(client.fetch(getTodo, item1, wrong)).rejects.toThrow(message)
+      expect(screen.state).toEqual({ data: todos[0], error: undefined, isLoading: false })
+      expect(sent).toEqual(["GET /todos/1"])
+      await client.fetch(getTodo, item1)
+      expect(sent).toEqual(["GET /todos/1", "GET /todos/1"])
+    })
+
+    test("leaves the data as it is, also for another endpoint with the same tags", async ({ client, sent, clock }) => {
+      const other = endpoint("GET", "/other", { tags: ["todos", 1], freshFor: 0, keepFor: 0 })
+      const fails = () => expect(client.fetch(other, {}, wrong)).rejects.toThrow("header has characters")
+      await client.fetch(getTodo, item1)
+      await clock.tick(30_000)
+      await fails()
+      await clock.tick(269_999)
+      expect(client.getData(getTodo, item1)).toEqual(todos[0]) // counts as a use
+      await clock.tick(30_000)
+      await fails()
+      await clock.tick(270_000)
+      expect(client.getData(getTodo, item1)).toBeUndefined()
+
+      const screen = watch(client, getTodo, item1)
+      await screen.shows(todos[0])
+      await fails()
+      client.invalidate(["todos"])
+      await vi.waitFor(() => expect(sent).toEqual(["GET /todos/1", "GET /todos/1", "GET /todos/1"]))
+    })
+
+    test("doesn't replace the error of a screen", async ({ client, server }) => {
+      server.use(http.get(`${baseURL}/todos/1`, () => new HttpResponse(null, { status: 500 })))
+      const screen = watch(client, getTodo, item1)
+      await vi.waitFor(() => expect(screen.state.error).toMatchObject({ status: 500 }))
+      await expect(client.fetch(getTodo, item1, wrong)).rejects.toThrow("header has characters")
+      expect(screen.state.error).toMatchObject({ status: 500 })
+    })
+
+    test("doesn't touch an early change of a save", async ({ client, server }) => {
+      await client.fetch(getTodo, item1)
+      const patch = holdBack(server, "/todos/1", "patch")
+      const saving = save(client, { title: "Oat milk" })
+      await patch.arrived(1)
+      client.invalidate(["todos"])
+      await expect(client.fetch(getTodo, item1, wrong)).rejects.toThrow("header has characters")
+      const screen = watch(client, getTodo, item1)
+      expect(screen.state).toEqual({ data: { ...milk, title: "Oat milk" }, error: undefined, isLoading: false })
+      await patch.answer(0, {})
+      await saving
+    })
   })
 })
 

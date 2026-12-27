@@ -51,8 +51,8 @@ export function createCache(send: Send, options: { freshFor: number; keepFor: nu
     return entry
   }
 
-  function isFresh(entry: Entry): boolean {
-    const freshFor = entry.use.endpoint.options.freshFor ?? options.freshFor
+  function isFresh(entry: Entry, endpoint = entry.use.endpoint): boolean {
+    const freshFor = endpoint.options.freshFor ?? options.freshFor
     return entry.hasData && !entry.stale && Date.now() - entry.loadedAt < freshFor
   }
 
@@ -129,10 +129,13 @@ export function createCache(send: Send, options: { freshFor: number; keepFor: nu
     headers?: HeaderValues,
   ): Promise<unknown> {
     signal?.throwIfAborted()
-    // Fails now, because the error of a request also shows on screens with the same data.
-    setHeaders(new Headers(), nameOf(endpoint), headers)
-    const entry = open({ endpoint, input })
-    if (isFresh(entry)) {
+    const key = keyOf(endpoint, input)
+    const known = entries.get(key)
+    const fresh = known !== undefined && isFresh(known, endpoint)
+    // Before the request and before the entry changes, because other calls and screens use that entry too.
+    if (!fresh && !known?.load) setHeaders(new Headers(), nameOf(endpoint), headers)
+    const entry = open({ endpoint, input }, key)
+    if (fresh) {
       dropIfUnused(entry)
       return entry.state.data
     }
