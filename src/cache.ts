@@ -287,7 +287,6 @@ export function createCache(send: Send, options: { freshFor: number; keepFor: nu
         entry.changes = []
         entry.hasData = false
         entry.serverData = undefined
-        entry.headers = undefined
         entry.stale = true
         setState(entry, loading)
         if (entry.listeners.size) reload(entry)

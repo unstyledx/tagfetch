@@ -15,7 +15,7 @@ This guide belongs to the installed version. Every example that names a file is 
 - Import plugins from their own path: `tagfetch/auth-refresh` and `tagfetch/retry`. Import hooks from `tagfetch/react`.
 - Path values go in `path`, query values in `query`, and the body in `body`. Never put `?` in an endpoint's URL.
 - Handle `isLoading` first, then `error`. After that TypeScript knows that `data` is there.
-- Call `client.clear()` on logout.
+- Call `client.clear()` on logout. It keeps the headers you gave to `client.fetch` for data that is on screen, so first call `client.fetch(endpoint, input, { headers: {} }).catch(() => {})` for each of those, without waiting.
 - Never log or store a token. Never log `request.headers`.
 - Inside `authRefresh`'s `refresh`, use plain `fetch`. A call through the same client would wait for itself.
 - Don't add 403 to `shouldRefresh`, unless the API really uses it for old tokens.

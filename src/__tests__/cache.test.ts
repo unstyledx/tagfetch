@@ -296,11 +296,44 @@ describe("headers", () => {
       expect(received).toEqual(["red", "red"])
     })
 
-    test("`clear` forgets them, also for data on screen", async ({ client, server }) => {
+    test("`clear` keeps them for data on screen, and drops them with data that nothing uses", async ({ client, server }) => {
       const { received, get } = setup(client, server)
       await get({ "X-Team": "red" })
       const screen = watch(client, getTodo, item1)
       client.clear()
+      await screen.shows(todos[0])
+      screen.stop()
+      client.clear()
+      await get()
+      expect(received).toEqual(["red", "red", null])
+    })
+
+    test("`{}` removes them before `clear`, without a request while the data is fresh", async ({ client, server }) => {
+      const { received, get } = setup(client, server)
+      await get({ "X-Team": "red" })
+      const screen = watch(client, getTodo, item1)
+      await get({})
+      expect(received).toEqual(["red"])
+      client.clear()
+      await screen.shows(todos[0])
+      expect(received).toEqual(["red", null])
+    })
+
+    test("`{}` for old data asks the server once, already without them", async ({ client, server }) => {
+      const { received, get } = setup(client, server)
+      await get({ "X-Team": "red" })
+      client.invalidate(["todos"])
+      await get({})
+      expect(received).toEqual(["red", null])
+    })
+
+    test("`{}` counts at once, so `clear` can follow without waiting", async ({ client, server }) => {
+      const { received, get } = setup(client, server)
+      await get({ "X-Team": "red" })
+      const screen = watch(client, getTodo, item1)
+      const removing = get({})
+      client.clear()
+      await removing
       await screen.shows(todos[0])
       expect(received).toEqual(["red", null])
     })
