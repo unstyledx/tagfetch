@@ -1,6 +1,6 @@
 {
   "name": "tagfetch",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "A small typed fetch client with tag-based caching, plugins, token refresh and React hooks.",
   "license": "MIT",
   "repository": {
