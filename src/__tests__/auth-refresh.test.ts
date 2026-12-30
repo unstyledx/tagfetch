@@ -1,6 +1,6 @@
 import { http, HttpResponse } from "msw/http"
 import { delay } from "msw/utils/delay"
-import { createClient, endpoint, HttpError, TimeoutError, type Client, type TagfetchRequest } from "tagfetch"
+import { createClient, endpoint, HttpError, TimeoutError, type, type Client, type TagfetchRequest } from "tagfetch"
 import { authRefresh } from "tagfetch/auth-refresh"
 import { retry } from "tagfetch/retry"
 import { beforeEach, describe, expect, vi } from "vitest"
@@ -60,6 +60,20 @@ describe("the usual way", () => {
     expect(refresh).toHaveBeenCalledTimes(1)
     expect(onExpired).not.toHaveBeenCalled()
     expect(sent).toHaveLength(6)
+  })
+
+  test("a file is sent whole again", async ({ server }) => {
+    const { client } = setup()
+    server.use(
+      http.put(`${baseURL}/files/1`, async ({ request }) => {
+        const text = await request.text()
+        return request.headers.get("Authorization") === `Bearer ${good}`
+          ? HttpResponse.text(text)
+          : new HttpResponse(null, { status: 401 })
+      }),
+    )
+    const upload = endpoint("PUT", "/files/1", { body: type<File>() })
+    await expect(client.fetch(upload, { body: new File(["photo"], "a.txt") })).resolves.toBe("photo")
   })
 
   test("a 401 that arrives after the refresh uses the new token", async ({ server }) => {

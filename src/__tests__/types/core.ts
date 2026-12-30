@@ -2,6 +2,7 @@ import {
   createClient,
   endpoint,
   type,
+  type Endpoint,
   type HttpError,
   type Issue,
   type Plugin,
@@ -56,6 +57,15 @@ const searchByPost = endpoint("POST", "/search/:kind", {
   freshFor: 0,
   keepFor: 0,
 })
+const getPhoto = endpoint("GET", "/photos/:id", {
+  parse: "blob",
+  tags: ({ path }) => {
+    same<typeof path, { id: string | number }>(true)
+    return ["photo", path.id]
+  },
+  freshFor: 0,
+})
+const getReport = endpoint("POST", "/reports", { body: type<{ year: number }>(), parse: "blob", tags: ["report"] })
 const addTodo = endpoint("POST", "/todos", {
   body: type<{ title: string }>(),
   response: type<Todo>(),
@@ -113,6 +123,27 @@ export async function calls() {
   await client.fetch(listTodos, { query: { page: "1" } })
   // @ts-expect-error the text is required
   await client.fetch(search)
+
+  same<Awaited<ReturnType<typeof photo>>, Blob>(true)
+  const photo = () => client.fetch(getPhoto, { path: { id: 5 } })
+  same<Awaited<ReturnType<typeof report>>, Blob>(true)
+  const report = () => client.fetch(getReport, { body: { year: 2026 } })
+  // @ts-expect-error there is no such value
+  endpoint("GET", "/a", { tags: ["a"], parse: "json" })
+  // @ts-expect-error a file is always a Blob
+  endpoint("GET", "/a", { tags: ["a"], parse: "blob", response: type<string>() })
+  // @ts-expect-error a file isn't kept
+  endpoint("GET", "/a", { tags: ["a"], parse: "blob", keepFor: 1 })
+  // @ts-expect-error a file needs tags too
+  endpoint("GET", "/a", { parse: "blob" })
+  // @ts-expect-error a save doesn't give you a file
+  endpoint("POST", "/a", { parse: "blob" })
+  // @ts-expect-error a save doesn't give you a file
+  endpoint("POST", "/a", { parse: "blob", invalidates: ["a"] })
+  const slowBlob = { parse: "blob", timeout: 1 } as const
+  // @ts-expect-error also when the options aren't written in place
+  endpoint("POST", "/a", slowBlob)
+  same<Endpoint["options"]["parse"], "blob" | undefined>(true)
 
   await client.fetch(addTodo, { body: { title: "a" } })
   // @ts-expect-error the body is required

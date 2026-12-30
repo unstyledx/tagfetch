@@ -107,8 +107,8 @@ export function createSend(options: RequestOptions): Send {
     const url = buildURL(baseURL, endpoint, input.path, query as RequestInput["query"])
 
     const headers = new Headers()
-    const isForm = body instanceof FormData
-    if (body !== undefined && !isForm) headers.set("Content-Type", "application/json")
+    const isRaw = body instanceof FormData || body instanceof Blob || body instanceof URLSearchParams
+    if (body !== undefined && !isRaw) headers.set("Content-Type", "application/json")
     if (url.origin === new URL(baseURL).origin) setHeaders(headers, name, clientHeaders)
     setHeaders(headers, name, endpointHeaders)
     setHeaders(headers, name, callHeaders)
@@ -119,11 +119,12 @@ export function createSend(options: RequestOptions): Send {
       signal,
       endpoint: name,
       baseURL,
-      body: isForm ? body : JSON.stringify(body),
+      body: isRaw ? body : JSON.stringify(body),
     }
 
     const response = await runPlugins(0, request, shapes)
     if (!response.ok) throw await httpError(name, response)
+    if (shapes.parse) return response.blob()
     const text = await response.text()
     let data: unknown
     try {

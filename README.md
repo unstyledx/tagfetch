@@ -154,12 +154,13 @@ After a save, the list loads again by itself, because `addTodo` invalidates `tod
 | Option | For | What it does |
 |---|---|---|
 | `query` | all | The shape of the query values |
-| `body` | all but GET | The shape of the body. It is sent as JSON, except `FormData` |
+| `body` | all but GET | The shape of the body. It is sent as JSON, except [files](#files) |
 | `response` | all | The shape of the response |
 | `tags` | reads | The key in the cache, as a list or a function of the input. A GET always needs it |
 | `invalidates` | saves | Tags that load again after a success, as a list or a function of the input |
 | `freshFor` | reads | Overrides the client's `freshFor` |
 | `keepFor` | reads | Overrides the client's `keepFor` |
+| `parse` | reads | `"blob"` gives you the response as a `Blob`. See [Files](#files) |
 | `headers` | all | Headers for this endpoint, as fixed values or a function. See [Headers](#headers) |
 | `timeout` | all | Overrides the client's `timeout` |
 
@@ -219,6 +220,71 @@ export async function add(title: string) {
 
 A wrong body, query or path value is never sent. A wrong response throws and is never cached.
 
+## Files
+
+This component shows a photo and replaces it:
+
+<!-- examples/Photo.tsx -->
+```tsx
+import { useEffect, useState } from "react"
+import { endpoint, type } from "tagfetch"
+import { useMutation, useQuery } from "tagfetch/react"
+
+const getPhoto = endpoint("GET", "/photos/:id", {
+  parse: "blob",
+  tags: ({ path }) => ["photo", path.id],
+})
+
+const savePhoto = endpoint("PUT", "/photos/:id", {
+  body: type<File>(),
+  invalidates: ({ path }) => [["photo", path.id]],
+})
+
+export function Photo({ id }: { id: number }) {
+  const photo = useQuery(getPhoto, { path: { id } })
+  const save = useMutation(savePhoto)
+  const [address, setAddress] = useState<string>()
+
+  useEffect(() => {
+    if (!photo.data) return
+    const url = URL.createObjectURL(photo.data)
+    setAddress(url)
+    return () => URL.revokeObjectURL(url) // frees the memory
+  }, [photo.data])
+
+  if (photo.isLoading) return <p>Loading</p>
+  if (photo.error) return <p>{photo.error.message}</p>
+
+  return (
+    <>
+      <img src={address} alt="" />
+      <input
+        type="file"
+        aria-label="New photo"
+        disabled={save.isPending}
+        onClick={({ currentTarget }) => (currentTarget.value = "")} // so that the same file can be tried again
+        onChange={({ target }) => target.files?.[0] && save.mutate({ path: { id }, body: target.files[0] })}
+      />
+      {save.error && <p>{save.error.message}</p>}
+    </>
+  )
+}
+```
+
+Give it a key, as in `<Photo key={id} id={id} />`, so that another photo starts without the error and address of the last one.
+
+**Sending:** a `File`, `Blob`, `FormData` or `URLSearchParams` as the body is sent as it is, with its own `Content-Type`. Everything else is sent as JSON, so a file inside an object or a list is lost. Use `FormData` for that.
+
+**Downloading:** with `parse: "blob"`, the endpoint gives you a `Blob`, whatever the server sends. It takes no `response` and no `keepFor`. Without `parse`, an answer is read as JSON or text, which breaks a file. An `HttpError` still has the server's message in `body`.
+
+**A file is only cached while a component shows it.** During that time, `freshFor` counts as for other data: another component or `client.fetch` gets the same file without a new download. For a download button, use `client.fetch`, because `useMutation` doesn't take an endpoint with `tags`:
+
+```ts
+const pdf = await client.fetch(getInvoice, { path: { id: 7 } })
+```
+
+The `timeout` of 30 seconds covers the whole file, so set a longer one for large files.
+
 ## Outside React
 
 <!-- examples/outside-react.ts -->
@@ -276,7 +342,7 @@ A call you cancel throws the standard `AbortError`. No error from tagfetch holds
 - `client.clear()` empties the cache. **Call it on logout.** What is still on screen loses its data and loads again.
 - `client.getData(endpoint, input)` and `client.setData(endpoint, input, update)` read and change cached data without a request.
 
-One response counts as one entry, however large it is. For very large responses, set `keepFor: 0` on the endpoint.
+One response counts as one entry, however large it is. For very large responses, set `keepFor: 0` on the endpoint. [Files](#files) don't need it.
 
 `freshFor: 0` asks the server at every use. Calls at the same time still share one request, and a screen still shows the old data until the new data is there. Add `keepFor: 0` to also forget the data as soon as nothing uses it.
 

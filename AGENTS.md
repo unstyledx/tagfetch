@@ -14,6 +14,10 @@ This guide belongs to the installed version. Every example that names a file is 
 - `invalidates` and `client.invalidate` take a list of items. `["todos", "stats"]` reloads both groups. `[["todos", 5]]` reloads only todo 5. As a function, `invalidates` runs before the save is sent, so it can only use the input.
 - Import plugins from their own path: `tagfetch/auth-refresh` and `tagfetch/retry`. Import hooks from `tagfetch/react`.
 - Path values go in `path`, query values in `query`, and the body in `body`. Never put `?` in an endpoint's URL.
+- To send a file, pass the `File`, `Blob` or `FormData` itself as `body`. Inside an object or a list it's sent as `{}`.
+- To download a file, put `parse: "blob"` and `tags` on the endpoint, whatever the method. The data is a `Blob`. Never add `response` or `keepFor` to it.
+- A file is only cached while a component shows it. For a download button use `client.fetch`, because `useMutation` doesn't take an endpoint with `tags`.
+- `timeout` is 30 seconds for the whole file. Set a longer one on endpoints that send or download large files.
 - Handle `isLoading` first, then `error`. After that TypeScript knows that `data` is there.
 - Call `client.clear()` on logout.
 - Never log or store a token. Never log `request.headers`.
@@ -176,6 +180,57 @@ export function DoneButton({ id }: { id: number }) {
   return <button onClick={() => update.mutate({ path: { id }, body: { done: true } })}>Done</button>
 }
 ```
+
+## Show, send and replace a file
+
+<!-- examples/Photo.tsx -->
+```tsx
+import { useEffect, useState } from "react"
+import { endpoint, type } from "tagfetch"
+import { useMutation, useQuery } from "tagfetch/react"
+
+const getPhoto = endpoint("GET", "/photos/:id", {
+  parse: "blob",
+  tags: ({ path }) => ["photo", path.id],
+})
+
+const savePhoto = endpoint("PUT", "/photos/:id", {
+  body: type<File>(),
+  invalidates: ({ path }) => [["photo", path.id]],
+})
+
+export function Photo({ id }: { id: number }) {
+  const photo = useQuery(getPhoto, { path: { id } })
+  const save = useMutation(savePhoto)
+  const [address, setAddress] = useState<string>()
+
+  useEffect(() => {
+    if (!photo.data) return
+    const url = URL.createObjectURL(photo.data)
+    setAddress(url)
+    return () => URL.revokeObjectURL(url) // frees the memory
+  }, [photo.data])
+
+  if (photo.isLoading) return <p>Loading</p>
+  if (photo.error) return <p>{photo.error.message}</p>
+
+  return (
+    <>
+      <img src={address} alt="" />
+      <input
+        type="file"
+        aria-label="New photo"
+        disabled={save.isPending}
+        onClick={({ currentTarget }) => (currentTarget.value = "")} // so that the same file can be tried again
+        onChange={({ target }) => target.files?.[0] && save.mutate({ path: { id }, body: target.files[0] })}
+      />
+      {save.error && <p>{save.error.message}</p>}
+    </>
+  )
+}
+```
+
+Give it a key, as in `<Photo key={id} id={id} />`, so that another photo starts without the error and address of the last one.
 
 ## Use it outside React
 

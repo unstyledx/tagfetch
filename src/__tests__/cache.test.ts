@@ -1,7 +1,7 @@
 import { http, HttpResponse } from "msw/http"
 import type { SetupServer } from "msw/node"
 import { createClient, endpoint, type, type Client, type Endpoint } from "tagfetch"
-import { describe, expect, vi } from "vitest"
+import { beforeEach, describe, expect, vi } from "vitest"
 import { addTodo, getTodo, listTodos, updateTodo } from "./endpoints.js"
 import { todos, type Todo } from "./fixtures/todos.js"
 import { baseURL } from "./handlers.js"
@@ -753,6 +753,78 @@ describe("dropping", () => {
     expect(client.getData(once, { path: { id: 1 } })).toBeUndefined()
     await clock.tick(10_000_000)
     expect(client.getData(always, { path: { id: 2 } })).toBe("2")
+  })
+})
+
+describe("a file", () => {
+  const file = endpoint("GET", "/files/:id", { parse: "blob", tags: ({ path }) => ["files", path.id] })
+  const file1 = { path: { id: 1 } }
+  const openFile = async (client: Client) => {
+    const screen = watch(client, file, file1)
+    await client.fetch(file, file1)
+    return screen
+  }
+
+  beforeEach<{ server: SetupServer }>(({ server }) =>
+    server.use(http.get(`${baseURL}/files/:id`, () => HttpResponse.text("file"))),
+  )
+
+  test("that no screen shows is shared while it loads, and never kept", async ({ client, sent, clock: _ }) => {
+    const [one, two] = await Promise.all([client.fetch(file, file1), client.fetch(file, file1)])
+    expect(one).toBe(two)
+    expect(sent).toHaveLength(1)
+    expect(client.getData(file, file1)).toBeUndefined()
+    expect(vi.getTimerCount()).toBe(0)
+    await client.fetch(file, file1)
+    expect(sent).toHaveLength(2)
+  })
+
+  test("on screen is used without a new download for 30 seconds", async ({ client, sent, clock }) => {
+    const screen = await openFile(client)
+    await clock.tick(29_999)
+    const second = watch(client, file, file1)
+    await expect(client.fetch(file, file1)).resolves.toBe(screen.state.data)
+    expect(client.getData(file, file1)).toBe(screen.state.data)
+    expect(second.state.data).toBe(screen.state.data)
+    expect(sent).toHaveLength(1)
+    await clock.tick(1)
+    const again = await client.fetch(file, file1)
+    expect(screen.state.data).toBe(again)
+    expect(sent).toHaveLength(2)
+  })
+
+  test("is forgotten when the last screen closes", async ({ client }) => {
+    const [first, last] = [await openFile(client), await openFile(client)]
+    first.stop()
+    await Promise.resolve()
+    expect(client.getData(file, file1)).toBeInstanceOf(Blob)
+    last.stop()
+    await Promise.resolve()
+    expect(client.getData(file, file1)).toBeUndefined()
+    expect(last.state).toEqual({ data: undefined, error: undefined, isLoading: true })
+  })
+
+  test("whose screen closes during a load is forgotten after it", async ({ client }) => {
+    const screen = await openFile(client)
+    client.invalidate(["files"])
+    const call = client.fetch(file, file1)
+    screen.stop()
+    await expect(call).resolves.toBeInstanceOf(Blob)
+    expect(client.getData(file, file1)).toBeUndefined()
+  })
+
+  test.for([204, 500])("whose screen closes during a save that ends with %i is forgotten after it", async (status, { client, server }) => {
+    server.use(http.put(`${baseURL}/files/1`, () => new HttpResponse(null, { status })))
+    const screen = await openFile(client)
+    const early = new Blob(["early"])
+    const saving = client.fetch(endpoint("PUT", "/files/1"), {}, {
+      optimistic: (cache) => cache.setData(file, file1, () => early),
+    })
+    screen.stop()
+    await Promise.resolve()
+    expect(client.getData(file, file1)).toBe(early)
+    await saving.catch(() => {})
+    expect(client.getData(file, file1)).toBeUndefined()
   })
 })
 

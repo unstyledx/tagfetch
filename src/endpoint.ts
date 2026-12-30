@@ -40,17 +40,19 @@ type SharedOptions<Input, Query, Response> = {
 }
 
 type WithBody<Body> = {
-  /** Schema of the body, or `type<T>()`. Sent as JSON, except FormData. */
+  /** Schema of the body, or `type<T>()`. Sent as JSON, except FormData, File, Blob and URLSearchParams. */
   body?: Body
 }
 
-type ReadOptions<Input, Query, Response> = SharedOptions<Input, Query, Response> & {
+type ReadOptions<Input, Query, Response, Parse = "blob" | undefined> = SharedOptions<Input, Query, Response> & {
   /** The key in the cache. Holds everything that makes the answer differ, from general to specific. */
   tags: readonly [Tag, ...Tag[]] | ((input: Input) => readonly Tag[])
   /** Milliseconds that cached data is used without a new request. Default: the client's `freshFor`. */
   freshFor?: number
   /** Milliseconds that unused data stays in the cache. Default: the client's `keepFor`. */
-  keepFor?: number
+  keepFor?: Parse extends "blob" ? never : number
+  /** "blob" gives you the response as a Blob, for a file. The cache forgets it once it leaves the screen. */
+  parse?: Parse
 }
 
 type SaveOptions<Input, Query, Body, Response> = SharedOptions<Input, Query, Response> &
@@ -80,7 +82,7 @@ export function endpoint<
   url: Url,
   options?: SaveOptions<InputOf<Url, Query, Body>, Query, Body, Response> & {
     // Written like this, editors still show the line about `tags`.
-    [Key in keyof Pick<Endpoint["options"], "tags">]?: never
+    [Key in keyof Pick<Endpoint["options"], "tags" | "parse">]?: never
   },
 ): Endpoint<"save", InputOf<Url, Query, Body>, OutputOf<Response>>
 // Last, because TypeScript 7 only reports the errors of the last one, and forgotten tags are the likeliest.
@@ -89,12 +91,13 @@ export function endpoint<
   const Url extends string,
   Query extends AnySchema | undefined = undefined,
   Body extends (M extends "GET" ? undefined : AnySchema | undefined) = undefined,
-  Response extends AnySchema | undefined = undefined,
+  Parse extends "blob" | undefined = undefined,
+  Response extends (Parse extends "blob" ? undefined : AnySchema | undefined) = undefined,
 >(
   method: M,
   url: Url,
-  options: ReadOptions<InputOf<Url, Query, Body>, Query, Response> & WithBody<Body> & { invalidates?: never },
-): Endpoint<"read", InputOf<Url, Query, Body>, OutputOf<Response>>
+  options: ReadOptions<InputOf<Url, Query, Body>, Query, Response, Parse> & WithBody<Body> & { invalidates?: never },
+): Endpoint<"read", InputOf<Url, Query, Body>, Parse extends "blob" ? Blob : OutputOf<Response>>
 export function endpoint(method: Method, url: string, options: Endpoint["options"] = {}): Endpoint {
   if (!/^(\/|https?:\/\/)/.test(url)) {
     throw new Error(`"${url}" must start with "/" or be a full http(s) URL.`)

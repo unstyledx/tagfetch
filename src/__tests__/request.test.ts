@@ -9,6 +9,8 @@ import { todos } from "./fixtures/todos.js"
 import { baseURL } from "./handlers.js"
 import { test } from "./test.js"
 
+const bytes = new Uint8Array([0xff, 0xd8, 0, 0x80]) // not valid as text
+
 describe("sending", () => {
   test("returns the parsed response", async ({ client }) => {
     await expect(client.fetch(listTodos)).resolves.toEqual(todos)
@@ -49,6 +51,26 @@ describe("sending", () => {
     await expect(client.fetch(upload, { body })).resolves.toBe("photo")
   })
 
+  test.for([
+    ["a File", new File([bytes], "a.png", { type: "image/png" }), "image/png", [...bytes]],
+    ["a Blob without a type", new Blob([bytes]), null, [...bytes]],
+    ["URLSearchParams", new URLSearchParams({ q: "a b" }), "application/x-www-form-urlencoded;charset=UTF-8", [...Buffer.from("q=a+b")]],
+  ] as const)("sends %s as it is, with its own Content-Type", async ([, body, contentType, sentBytes], { client, server }) => {
+    const upload = endpoint("PUT", "/files/1", { body: type<typeof body>() })
+    server.use(
+      http.put(`${baseURL}/files/1`, async ({ request }) =>
+        HttpResponse.json([request.headers.get("Content-Type"), [...new Uint8Array(await request.arrayBuffer())]]),
+      ),
+    )
+    await expect(client.fetch(upload, { body })).resolves.toEqual([contentType, sentBytes])
+  })
+
+  test("sends an object as JSON, also with a file in it", async ({ client, server }) => {
+    const upload = endpoint("POST", "/files", { body: type<{ photo: Blob }>() })
+    server.use(http.post(`${baseURL}/files`, async ({ request }) => HttpResponse.text(await request.text())))
+    await expect(client.fetch(upload, { body: { photo: new Blob([bytes]) } })).resolves.toBe('{"photo":{}}')
+  })
+
   test("returns text as text and an empty body as undefined", async ({ client, server }) => {
     server.use(
       http.get(`${baseURL}/text`, () => HttpResponse.text("123")),
@@ -69,6 +91,45 @@ describe("sending", () => {
     await client.fetch(addTodo, { body: { title: "Read" } }, { signal })
     expect(vi.getTimerCount()).toBe(0)
     expect(getEventListeners(signal, "abort")).toEqual([])
+  })
+})
+
+describe('parse: "blob"', () => {
+  const file = endpoint("GET", "/files/1", { parse: "blob", tags: ["file"] })
+
+  test("gives the file as a Blob with its type", async ({ client, server }) => {
+    server.use(
+      http.get(`${baseURL}/files/1`, () => new HttpResponse(bytes, { headers: { "Content-Type": "image/png" } })),
+    )
+    const blob = await client.fetch(file)
+    expect(blob).toBeInstanceOf(Blob)
+    expect(blob.type).toBe("image/png")
+    expect([...new Uint8Array(await blob.arrayBuffer())]).toEqual([...bytes])
+  })
+
+  test("gives a Blob for JSON and for an empty answer too", async ({ client, server }) => {
+    server.use(http.get(`${baseURL}/files/1`, () => HttpResponse.json({ a: 1 }), { once: true }))
+    await expect((await client.fetch(file)).text()).resolves.toBe('{"a":1}')
+    server.use(http.get(`${baseURL}/files/1`, () => new HttpResponse(null, { status: 204 })))
+    const empty = await client.fetch(file)
+    expect(empty).toBeInstanceOf(Blob)
+    expect(empty.size).toBe(0)
+  })
+
+  test("leaves the body of an error readable", async ({ client, server }) => {
+    server.use(http.get(`${baseURL}/files/1`, () => HttpResponse.json({ reason: "no such file" }, { status: 404 })))
+    await expect(client.fetch(file)).rejects.toMatchObject({ status: 404, body: { reason: "no such file" } })
+  })
+
+  test("works for a POST that reads", async ({ client, server }) => {
+    server.use(http.post(`${baseURL}/reports`, async ({ request }) => HttpResponse.text(await request.text())))
+    const report = endpoint("POST", "/reports", {
+      body: type<{ year: number }>(),
+      parse: "blob",
+      tags: ({ body }) => ["report", body.year],
+    })
+    const blob = await client.fetch(report, { body: { year: 2026 } })
+    await expect(blob.text()).resolves.toBe('{"year":2026}')
   })
 })
 

@@ -167,7 +167,7 @@ export function createCache(send: Send, options: { freshFor: number; keepFor: nu
   function dropIfUnused(entry: Entry): void {
     clearTimeout(entry.dropTimer)
     if (inUse(entry)) return
-    if (!entry.hasData) return drop(entry)
+    if (!entry.hasData || entry.use.endpoint.options.parse) return drop(entry)
     entry.dropTimer = after(entry.use.endpoint.options.keepFor ?? options.keepFor, () => drop(entry))
     // Otherwise a finished Node script keeps running until the timer ends.
     ;(entry.dropTimer as { unref?: () => void } | undefined)?.unref?.()

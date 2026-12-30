@@ -115,6 +115,29 @@ describe("useQuery", () => {
     expect(sent).toHaveLength(1)
   })
 
+  test("a file that moves on the screen isn't loaded again, but one that comes back is", async ({ client, server, sent }) => {
+    server.use(http.get(`${baseURL}/files/1`, () => HttpResponse.text("photo")))
+    const file = endpoint("GET", "/files/1", { parse: "blob", tags: ["file"] })
+    const Size = () => `${useQuery(file).data?.size ?? "Loading"}`
+    const inside = (child: ReactNode) => (
+      <StrictMode>
+        <TagfetchProvider client={client}>{child}</TagfetchProvider>
+      </StrictMode>
+    )
+    const view = render(inside(<Size />))
+    await shows("5")
+    view.rerender(inside(<p><Size /></p>))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(text()).toBe("5")
+    expect(sent).toHaveLength(1)
+    view.rerender(inside(null))
+    await act(async () => {})
+    view.rerender(inside(<Size />))
+    expect(text()).toBe("Loading")
+    await shows("5")
+    expect(sent).toHaveLength(2)
+  })
+
   test("an endpoint that is made inside a component doesn't cause a loop", async ({ client, sent }) => {
     function Inline() {
       const query = useQuery(endpoint("GET", "/todos", { tags: ["todos"], freshFor: 0 }))

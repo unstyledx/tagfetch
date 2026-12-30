@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { http, HttpResponse } from "msw/http"
-import { createClient } from "tagfetch"
+import { createClient, type TagfetchRequest } from "tagfetch"
 import { TagfetchProvider } from "tagfetch/react"
 import { afterEach, beforeEach, describe, expect, vi } from "vitest"
 import type { SetupServer } from "msw/node"
@@ -12,6 +12,7 @@ import { DoneButton } from "../DoneButton.js"
 import { client as languageClient, getHelp, setLanguage } from "../language.js"
 import { logger } from "../logger.js"
 import { addAndRefresh, rename, titleOf } from "../outside-react.js"
+import { Photo } from "../Photo.js"
 import { session } from "../session.js"
 import { oneRefreshForAllTabs } from "../two-tabs.js"
 import type { Todo } from "../../src/__tests__/fixtures/todos.js"
@@ -106,6 +107,36 @@ describe("the example app", () => {
     todo.stop()
     page.stop()
   })
+})
+
+test("Photo shows a photo, and the new one once it is saved", async () => {
+  const createObjectURL = vi.fn((file: Blob) => `blob:${file.size}`)
+  const revokeObjectURL = vi.fn()
+  vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL, revokeObjectURL }))
+  const sent: unknown[] = []
+  const transport = async ({ method, body }: TagfetchRequest) => {
+    if (method === "PUT" && sent.push(body) === 1) return new Response(null, { status: 500 })
+    return new Response(sent.length ? "newer" : "old")
+  }
+  const view = render(
+    <TagfetchProvider client={createClient({ baseURL: api, transport })}>
+      <Photo id={1} />
+    </TagfetchProvider>,
+  )
+  const shows = (address: string) =>
+    vi.waitFor(() => expect(document.querySelector("img")?.getAttribute("src")).toBe(address))
+  await shows("blob:3")
+  const photo = new File(["newer"], "a.png")
+  const pick = () => fireEvent.change(screen.getByLabelText("New photo"), { target: { files: [photo] } })
+  pick()
+  await screen.findByText("PUT /photos/:id failed with status 500.")
+  await shows("blob:3")
+  pick()
+  await shows("blob:5")
+  expect(sent.map((body) => body === photo)).toEqual([true, true])
+  view.unmount()
+  expect(revokeObjectURL.mock.calls).toEqual([["blob:3"], ["blob:5"]])
+  vi.unstubAllGlobals()
 })
 
 test("outside React", async () => {
